@@ -11,7 +11,7 @@ from studio.config import OUTPUT, ROOT, load_config
 
 st.set_page_config(page_title="Local Shorts Studio", page_icon="🎬", layout="wide")
 st.title("🎬 Local Shorts Studio")
-st.caption("Shorts v3.8 · one-click Auto video · AI-marked shots & motion · timed explainer graphics · phrase captions")
+st.caption("Shorts v3.9 · YouTube-ready checks · one-click Auto video · AI-marked shots & motion · timed explainer graphics · phrase captions")
 
 cfg = load_config()
 tab_make, tab_visual, tab_living, tab_queue, tab_polish, tab_setup = st.tabs([
@@ -135,7 +135,30 @@ with tab_queue:
                 if storyboard.exists():
                     st.image(str(storyboard), caption="All generated shots — inspect for modern objects, duplicates and fantasy architecture")
             with c2:
-                st.text_input("Title", it.get("title", ""), key=f"t_{it['id']}", disabled=True)
+                ready = it.get("readiness") or {}
+                if ready:
+                    score = int(ready.get("score", 0))
+                    (st.success if score >= 85 else st.warning if score >= 65 else st.error)(
+                        f"YouTube readiness: {score}/100")
+                    with st.popover("Readiness checklist"):
+                        for c in ready.get("checks", []):
+                            st.write(("✅ " if c["ok"] else "⚠️ ") + f"**{c['check']}**: {c['detail']}")
+                        for n in ready.get("notes", []):
+                            st.caption(n)
+                options = [t for t in it.get("title_options", []) if t]
+                if options and it.get("status") in ("ready_for_review", "failed_qa"):
+                    current = it.get("title", "")
+                    choices = list(dict.fromkeys([current] + options)) if current else options
+                    picked = st.selectbox("Title (pick the one the video pays off best)", choices,
+                                          key=f"tp_{it['id']}")
+                    if picked and picked != current:
+                        it["title"] = picked[:100]
+                        pipeline.save_meta(folder, it)
+                        (folder / "upload").mkdir(exist_ok=True)
+                        (folder / "upload" / "title.txt").write_text(it["title"], encoding="utf-8")
+                        st.rerun()
+                else:
+                    st.text_input("Title", it.get("title", ""), key=f"t_{it['id']}", disabled=True)
                 st.text_area("Description", it.get("description", ""), height=180, key=f"d_{it['id']}", disabled=True)
                 for c in it.get("qa", {}).get("checks", []):
                     st.write(("✅ " if c["ok"] else ("❌ " if c["blocking"] else "⚠️ ")) + f"**{c['check']}**: {c['detail']}")

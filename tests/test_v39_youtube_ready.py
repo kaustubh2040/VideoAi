@@ -200,3 +200,39 @@ class PlannerIntegration(unittest.TestCase):
         finally:
             llm.generate = orig
         self.assertEqual(out["takeaway"], "असली ताक़त ज़मीन जानने में")
+
+
+class RenderAndPackage(unittest.TestCase):
+    def test_style_prompt_forbids_gore(self):
+        from studio import pipeline
+        cfg = {"channel": {"visual_style": "film still"}}
+        text = pipeline._style_prompt(cfg, {}, {"narration": "n", "image_prompt": "a battle at dawn"})
+        self.assertIn("No blood", text)
+
+    def test_vision_prompt_checks_violence(self):
+        src = (ROOT / "studio" / "images.py").read_text(encoding="utf-8")
+        self.assertIn("youtube_ready.IMAGE_CHECK", src)
+
+    def test_qa_ad_safety_check_blocks_gore(self):
+        from studio import quality
+        p = _plan()
+        p["scenes"][0]["narration"] = "मैदान खून से लथपथ था"
+        c = quality.ad_safety_check(p)
+        self.assertFalse(c["ok"])
+        self.assertTrue(c["blocking"])
+        ok = quality.ad_safety_check(_plan(_review={"ad_safety": "limited"}))
+        self.assertTrue(ok["ok"] is False and ok["blocking"] is False)
+        self.assertTrue(quality.ad_safety_check(_plan())["ok"])
+
+    def test_export_writes_readiness_and_title_options(self):
+        from studio import pipeline
+        d = Path(tempfile.mkdtemp())
+        try:
+            cfg = {"quality": {"min_seconds": 25, "max_seconds": 50}, "youtube": {}, "render": {}}
+            meta = {"title": "t", "description": "d"}
+            pipeline.export_upload_package(cfg, d, _plan(), meta)
+            self.assertTrue((d / "upload" / "READINESS.md").is_file())
+            self.assertIn("score", meta.get("readiness", {}))
+            self.assertEqual(meta["title_options"], _plan()["title_options"])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)

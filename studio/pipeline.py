@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import audio as audio_mod
-from . import images, llm, motion, planner, quality, render, stock, tts
+from . import images, llm, motion, planner, quality, render, stock, tts, youtube_ready
 from .config import OUTPUT, ROOT, load_config, secret
 
 LANG_CODES = {"Hindi": "hi", "Marathi": "mr", "English": "en"}
@@ -62,7 +62,8 @@ def _style_prompt(cfg, plan, s):
             "Historical reenactment only; period-specific clothing, architecture, tools, and materials. "
             "Never include smartphones, chat messages, phone interfaces, screenshots, modern devices, "
             "anachronistic buildings, fantasy fortresses or invented writing. "
-            "No text, no letters, no captions, no logos, no watermark, no modern objects.")
+            "No text, no letters, no captions, no logos, no watermark, no modern objects. "
+            + youtube_ready.IMAGE_SAFETY)
 
 
 def audit_scene_duplicates(vis: list[dict], folder: Path, cfg: dict) -> list[dict]:
@@ -407,6 +408,11 @@ def export_upload_package(cfg, folder: Path, plan: dict, meta: dict) -> Path:
     (up / "description.txt").write_text(meta.get("description", ""), encoding="utf-8")
     (up / "tags.txt").write_text(", ".join(meta.get("tags", [])), encoding="utf-8")
     (up / "pinned_comment.txt").write_text(plan.get("pinned_comment", ""), encoding="utf-8")
+    # v3.9: readiness score, checklist and title options for the review step
+    report = youtube_ready.readiness(plan, meta, cfg)
+    youtube_ready.write_report(folder, report)
+    meta["readiness"] = {k: report[k] for k in ("score", "checks", "notes")}
+    meta["title_options"] = report["title_options"]
     first = folder / "images" / "scene_01.png"
     hook = plan.get("hook_overlay") or plan.get("title", "")
     if first.is_file() and hook:
@@ -620,6 +626,9 @@ def _finish(cfg, folder, plan, topic, scenes, scene_meta, credits, audio, t_star
                  "qa": qa, "scenes": scene_meta, "video": str(video),
                  "pinned_comment": plan.get("pinned_comment", ""),
                  "build_seconds": round((dt.datetime.now() - t_start).total_seconds())})
+    ready = youtube_ready.readiness(plan, meta, cfg)  # v3.9: shown in Review & upload
+    meta["readiness"] = {k: ready[k] for k in ("score", "checks", "notes")}
+    meta["title_options"] = ready["title_options"]
     save_meta(folder, meta)
     for c in qa["checks"]:
         log(f"  {'OK ' if c['ok'] else ('FAIL' if c['blocking'] else 'warn')} {c['check']}: {c['detail']}")

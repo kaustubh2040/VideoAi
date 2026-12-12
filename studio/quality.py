@@ -30,6 +30,20 @@ def _silence_seconds(path: Path) -> float:
     return sum(float(x) for x in re.findall(r"silence_duration: ([\d.]+)", p.stderr))
 
 
+def ad_safety_check(plan: dict) -> dict:
+    """v3.9: gore or profanity in the script, images or title blocks; an editor rating of 'limited' warns."""
+    from .youtube_ready import ad_safety_problems
+    probs = ad_safety_problems(plan)
+    rating = str((plan.get("_review") or {}).get("ad_safety") or "full")
+    if probs or rating == "none":
+        return {"check": "ad safety", "ok": False, "blocking": True,
+                "detail": probs[0] if probs else "editor rated it unsuitable for ads"}
+    if rating == "limited":
+        return {"check": "ad safety", "ok": False, "blocking": False,
+                "detail": "editor rated it 'limited ads': soften the flagged lines before upload"}
+    return {"check": "ad safety", "ok": True, "blocking": True, "detail": "no gore, profanity or blame found"}
+
+
 def check_video(path: Path, plan: dict, cfg: dict, scene_meta: list[dict]) -> dict:
     qc, rc = cfg["quality"], cfg["render"]
     info = _probe(path)
@@ -100,5 +114,6 @@ def check_video(path: Path, plan: dict, cfg: dict, scene_meta: list[dict]) -> di
             "all claims supported or framed as legend" if not probs and not fc.get("skipped")
             else ("skipped: verify by hand" if fc.get("skipped") else f"{len(probs)} claim(s) still questionable"),
             blocking=bool(probs))
+    checks.append(ad_safety_check(plan))
     passed = all(c["ok"] for c in checks if c["blocking"])
     return {"passed": passed, "duration": dur, "checks": checks}

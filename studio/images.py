@@ -15,6 +15,7 @@ from pathlib import Path
 import requests
 from PIL import Image, ImageFilter, ImageStat
 
+from . import youtube_ready
 from .config import ROOT, secret
 
 
@@ -135,7 +136,8 @@ def vision_issues(cfg, path: Path, prompt: str) -> list[str]:
              "logos, watermarks or UI elements, especially smartphone screenshots or chat bubbles; "
              "(3) deformed faces, hands, extra limbs or broken anatomy; (4) fantasy castles, "
              "physically implausible buildings, fake stone inscriptions, or modern architecture; "
-             "(5) major mismatch to the described period and scene. Be strict on obvious violations. "
+             "(5) major mismatch to the described period and scene; " + youtube_ready.IMAGE_CHECK +
+             " Be strict on obvious violations. "
              'Return JSON only: {"ok": true/false, "problems": ["short description"]}')
         from . import quota
         model = cfg["llm"].get("gemini_lite_model", "gemini-flash-lite-latest")  # 500/day: keep Flash for writing
