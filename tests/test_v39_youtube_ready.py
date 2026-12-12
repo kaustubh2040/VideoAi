@@ -138,3 +138,65 @@ class Readiness(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlannerIntegration(unittest.TestCase):
+    def _cfg(self):
+        return {"channel": {"language": "Hindi", "niche": "n", "audience": "a", "visual_style": "v"},
+                "images": {"scenes": 4}, "llm": {"gemini_search_grounding": False},
+                "quality": {"target_seconds": 40, "min_plan_score": 7.5, "max_revisions": 2, "fact_check": False}}
+
+    def test_validate_flags_gore_structure_and_variety(self):
+        from studio import planner
+        p = _plan(takeaway="")
+        p["scenes"][1]["image_prompt"] = "a battlefield full of corpses and blood at dusk, wide view"
+        hist = yr.channel_patterns([{"hook": p["hook"], "title": "x", "first_shot": "", "music_mood": ""}])
+        issues = " | ".join(planner.validate(p, 4, hist))
+        self.assertIn("AD-SAFETY", issues)
+        self.assertIn("takeaway", issues)
+        self.assertIn("ORIGINALITY", issues)
+
+    def test_normalize_keeps_new_fields(self):
+        from studio import planner
+        p = planner.normalize_plan({**_plan(), "title_options": "एक, दो"}, 4)
+        self.assertEqual(p["title_options"], ["एक, दो"])
+        self.assertIsInstance(p["retention"], dict)
+        bare = planner.normalize_plan({"scenes": [{"narration": "a b c"}]}, 1)
+        self.assertEqual(bare["takeaway"], "")
+        self.assertEqual(bare["title_options"], [])
+        self.assertEqual(bare["retention"], {})
+
+    def test_limited_ad_safety_forces_a_revision(self):
+        from studio import llm, planner
+        calls = {"critic": 0, "write": 0}
+
+        def fake(cfg, system, user, want_json=True, search=False, log=print, role="write"):
+            if "critic" in system.lower():
+                calls["critic"] += 1
+                rating = "limited" if calls["critic"] == 1 else "full"
+                return {"score": 9, "accuracy_risk": "low", "ad_safety": rating, "problems": [], "fixes": []}, [], "x"
+            calls["write"] += 1
+            return json.loads(json.dumps(_plan())), [], "x"
+        orig, orig_hist = llm.generate, planner.load_history
+        llm.generate, planner.load_history = fake, lambda: []
+        try:
+            data = planner.build_plan(self._cfg(), {"topic": "t", "format": "f"}, log=lambda *_: None)
+        finally:
+            llm.generate, planner.load_history = orig, orig_hist
+        self.assertEqual(calls["critic"], 2)
+        self.assertEqual(calls["write"], 2)  # first draft + one revision
+        self.assertEqual(data["_review"]["ad_safety"], "full")
+        self.assertEqual(data["_variety"], [])
+
+    def test_tighten_keeps_takeaway_in_step(self):
+        from studio import llm, planner
+        p = _plan()
+        new_lines = [s["narration"] for s in p["scenes"]]
+        new_lines[2] = "असली ताक़त ज़मीन जानने में"
+        orig = llm.generate
+        llm.generate = lambda *a, **k: ({"lines": new_lines}, [], "x")
+        try:
+            out = planner.tighten({"channel": {"language": "Hindi"}}, p, 5, log=lambda *_: None)
+        finally:
+            llm.generate = orig
+        self.assertEqual(out["takeaway"], "असली ताक़त ज़मीन जानने में")

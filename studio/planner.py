@@ -5,7 +5,7 @@ import json
 import random
 import re
 
-from . import llm
+from . import llm, youtube_ready
 from .config import DATA, ROOT
 
 HISTORY = DATA / "history.json"
@@ -133,9 +133,14 @@ faces of deities. Never mock any faith or community.
 Hindi must be natural and grammatical (e.g. 'लाचित का जल-जाल', not 'लाचित की जल जाल').
 Use visual='stock' only for scenes a real modern stock clip shows honestly (landscapes, nature, a fort as it
 stands today, sky, water, a city); otherwise visual='ai'. Return valid JSON only."""
+PLAN_SYS += youtube_ready.WRITER_RULES
 
 PLAN_SCHEMA = """{
  "title": "curiosity title under 60 characters, no ALL CAPS, no false promises",
+ "title_options": ["3 different honest titles under 60 characters; the first is the same as title"],
+ "takeaway": "the channel's own one-line insight (why it matters / what people get wrong), spoken word for word in a scene near the end",
+ "retention": {"open_loop_scene": "scene number (1-3) where the viewer's question is opened",
+               "rehook_scene": "scene number of the mid-video twist", "loop_ending": "true if the last line flows back into the first"},
  "hook": "first sentence",
  "hook_overlay": "3-6 word on-screen text for the first 3 seconds, in the script language, a bold specific claim, grammatical",
  "description": "2-3 sentence YouTube description in the script language",
@@ -177,6 +182,7 @@ a generic opening ('क्या आप जानते हैं', 'आज ह�
 line word by word), any name, title, date or number that is NOT in the research notes (accuracy_risk high), and
 image prompts with anachronisms, wrong geography, statues/idols of the hero, or a visual that does not show
 what the sentence says."""
+CRITIC_SYS += youtube_ready.CRITIC_RULES
 
 
 def research(cfg, topic: dict, log=print) -> dict:
@@ -204,7 +210,7 @@ disputed/legendary points. Plain text."""
         return {"notes": "", "sources": [], "grounded": False}
 
 
-def plan(cfg, topic: dict, notes: dict, log=print) -> dict:
+def plan(cfg, topic: dict, notes: dict, log=print, avoid: str = "") -> dict:
     ch = cfg["channel"]
     n = int(cfg["images"].get("scenes", 8))
     words = word_budget(cfg)
@@ -217,6 +223,7 @@ Length: {words} words total across exactly {n} scenes (about {cfg['quality'].get
 Visual style for every image prompt: {ch.get('visual_style', '')}
 Research notes (use only these facts if present; otherwise only well-established facts):
 {notes.get('notes', '')[:6000] or '(none - stick to widely documented facts and flag uncertainty)'}
+{avoid}
 
 Return JSON exactly in this shape:
 {PLAN_SCHEMA}"""
@@ -226,15 +233,19 @@ Return JSON exactly in this shape:
     return data
 
 
-def critique(cfg, data: dict, log=print, notes: str = "") -> dict:
+def critique(cfg, data: dict, log=print, notes: str = "", recent_titles=()) -> dict:
+    recent = " / ".join(list(recent_titles)[-10:]) or "(none yet)"
     user = f"""Research notes (the ONLY trusted facts):
 {notes[:4000] or '(none)'}
+
+Recent titles on this channel: {recent}
 
 Plan to review:
 {json.dumps({k: v for k, v in data.items() if not k.startswith('_')}, ensure_ascii=False)[:9000]}
 
 Return JSON: {{"score": 0-10 overall, "hook": 0-10, "clarity": 0-10, "originality": 0-10,
-"visual_variety": 0-10, "accuracy_risk": "low|medium|high", "problems": ["..."],
+"visual_variety": 0-10, "retention": 0-10, "value": 0-10, "accuracy_risk": "low|medium|high",
+"ad_safety": "full|limited|none", "problems": ["..."],
 "fixes": ["concrete rewrite instructions"]}}"""
     res, _, _ = llm.generate(cfg, CRITIC_SYS, user, log=log, role="check")
     for k in ("problems", "fixes"):
@@ -244,6 +255,8 @@ Return JSON: {{"score": 0-10 overall, "hook": 0-10, "clarity": 0-10, "originalit
         res["score"] = float(res.get("score", 0) or 0)
     except (TypeError, ValueError):
         res["score"] = 0.0
+    rating = str(res.get("ad_safety") or "full").strip().lower()
+    res["ad_safety"] = rating if rating in ("full", "limited", "none") else "full"
     return res
 
 
@@ -331,6 +344,13 @@ def normalize_plan(data, n: int) -> dict:
     data["scenes"] = scenes
     for k in ("tags", "hashtags", "claims_to_verify"):
         data[k] = _as_list(data.get(k))
+    # v3.9: titles can contain commas, so they are never split
+    opts = data.get("title_options")
+    opts = [opts] if isinstance(opts, str) else opts if isinstance(opts, list) else []
+    data["title_options"] = [str(o).strip() for o in opts if str(o).strip()][:3]
+    if not isinstance(data.get("retention"), dict):
+        data["retention"] = {}
+    data["takeaway"] = data["takeaway"].strip() if isinstance(data.get("takeaway"), str) else ""
     for k in ("title", "hook", "description", "hook_overlay", "character_sheet", "period", "music_mood",
               "pinned_comment"):
         if not isinstance(data.get(k), str):
@@ -383,7 +403,7 @@ def fact_problems(fc: dict) -> list[str]:
     return out
 
 
-def validate(data: dict, n_expected: int) -> list[str]:
+def validate(data: dict, n_expected: int, patterns: dict | None = None) -> list[str]:
     issues = []
     scenes = data.get("scenes") or []
     if not data.get("title"):
@@ -413,6 +433,11 @@ def validate(data: dict, n_expected: int) -> list[str]:
             issues.append(f"scene {i} has no narration")
         if s.get("visual") != "stock" and len(s.get("image_prompt", "")) < 25:
             issues.append(f"scene {i} image prompt too thin")
+    # v3.9: YouTube-ready: ads, retention beats, the channel's own takeaway, variety across the channel
+    issues += youtube_ready.ad_safety_problems(data)
+    issues += youtube_ready.structure_problems(data)
+    if patterns:
+        issues += youtube_ready.variety_problems(data, patterns)
     return issues
 
 
@@ -455,8 +480,12 @@ Return JSON: {{"lines": ["..."]}}"""
             log("  ! tightened script added a number; keeping the original")
             return data
     out = json.loads(json.dumps(data, ensure_ascii=False))
+    spoken_at = next((k for k, s in enumerate(data.get("scenes", []))
+                      if youtube_ready.takeaway_spoken({"takeaway": data.get("takeaway"), "scenes": [s]})), None)
     for s, cut in zip(out["scenes"], new):
         s["narration"] = cut.strip()
+    if spoken_at is not None:  # v3.9: the takeaway stays the line that is actually spoken
+        out["takeaway"] = out["scenes"][spoken_at]["narration"]
     after = word_count(out)
     if after >= before:
         return data
@@ -470,17 +499,21 @@ def build_plan(cfg, topic: dict, log=print) -> dict:
     log(f"• Researching: {topic['topic']} ({topic['format']})")
     notes = research(cfg, topic, log)
     log("• Writing script and shot plan")
-    data = plan(cfg, topic, notes, log)
+    patterns = youtube_ready.channel_patterns(load_history())
+    data = plan(cfg, topic, notes, log, avoid=youtube_ready.avoid_block(patterns))
     n = int(cfg["images"].get("scenes", 8))
     cap = int(word_budget(cfg).split("-")[1]) + 8
     review = {}
     for i in range(int(qc.get("max_revisions", 2)) + 1):
         data["_word_cap"] = cap
-        problems = validate(data, n)
-        review = critique(cfg, data, log, notes.get("notes", ""))
+        problems = validate(data, n, patterns)
+        review = critique(cfg, data, log, notes.get("notes", ""), recent_titles=patterns.get("titles", []))
         score = float(review.get("score", 0) or 0)
-        log(f"  plan score {score}/10, accuracy risk {review.get('accuracy_risk')}, structure issues {problems or 'none'}")
-        if not problems and score >= float(qc.get("min_plan_score", 7.5)) and review.get("accuracy_risk") != "high":
+        ads = review.get("ad_safety", "full")
+        log(f"  plan score {score}/10, accuracy risk {review.get('accuracy_risk')}, ads {ads}, "
+            f"structure issues {problems or 'none'}")
+        if not problems and score >= float(qc.get("min_plan_score", 7.5)) and review.get("accuracy_risk") != "high" \
+                and ads == "full":
             break
         if i < int(qc.get("max_revisions", 2)):
             log("• Revising plan")
@@ -505,6 +538,7 @@ def build_plan(cfg, topic: dict, log=print) -> dict:
         notes.setdefault("sources", []).extend(x for x in fc.get("sources", []) if x["url"] not in known)
         notes["grounded"] = bool(notes.get("sources"))
     data["_review"] = review
+    data["_variety"] = youtube_ready.variety_problems(data, patterns)
     data["_research"] = notes
     data["_topic"] = topic
     data["_created"] = dt.datetime.now().isoformat(timespec="seconds")

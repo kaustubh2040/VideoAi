@@ -10,7 +10,7 @@ def llm(system, user, want_json):
         return {"verdicts": [{"claim": "mock claim", "status": "supported", "framed_as_legend_in_narration": False}]}
     if "critic" in system.lower():
         return {"score": 8.5, "hook": 9, "clarity": 8, "accuracy_risk": "low", "originality": 8,
-                "problems": [], "fixes": []}
+                "retention": 8, "value": 8, "ad_safety": "full", "problems": [], "fixes": []}
     if "topic" in system.lower() and "ideas" in user.lower():
         return {"ideas": [{"topic": "The Iron Pillar of Delhi that never rusts", "angle": "science mystery"}]}
     if not want_json:
@@ -28,6 +28,9 @@ def llm(system, user, want_json):
                        "fx": [["dust"], ["fire", "embers"], ["fog"], ["smoke"], [], ["rain"], ["flicker"], ["water"]][i],
                        "info_card": "402 CE • Delhi" if i == 1 else ""})
     return {"title": "This 1600-year-old pillar refuses to rust", "hook": lines[0],
+            "title_options": ["This 1600-year-old pillar refuses to rust", "Why Delhi's iron pillar never rusts",
+                              "The forgotten smiths behind a rust-proof pillar"],
+            "takeaway": lines[6], "retention": {"open_loop_scene": 3, "rehook_scene": 5, "loop_ending": False},
             "description": "How did ancient Indian smiths make iron that does not rust?",
             "tags": ["history", "india", "science"], "hashtags": ["#history", "#shorts"],
             "character_sheet": "a weathered blacksmith in his 50s", "music_mood": "mystery",

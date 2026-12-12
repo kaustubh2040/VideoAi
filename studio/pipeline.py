@@ -627,7 +627,11 @@ def _finish(cfg, folder, plan, topic, scenes, scene_meta, credits, audio, t_star
         p.unlink(missing_ok=True)
     shutil.rmtree(folder / "scene_clips", ignore_errors=True)
     planner.record({"id": vid, "date": stamp, "topic": topic["topic"], "format": topic["format"],
-                    "title": plan.get("title"), "status": meta["status"]})
+                    "title": plan.get("title"), "status": meta["status"],
+                    # v3.9: what the next video must not repeat
+                    "hook": plan.get("hook") or (scenes_p[0].get("narration", "") if scenes_p else ""),
+                    "first_shot": scenes_p[0].get("shot", "") if scenes_p else "",
+                    "music_mood": plan.get("music_mood", "")})
     log(f"  built in {meta['build_seconds']}s")
     return meta
 
