@@ -1,10 +1,10 @@
 @echo off
 setlocal EnableExtensions
 cd /d "%~dp0"
-title Local Shorts Studio v3.8
+title Local Shorts Studio v3.9
 chcp 65001 >nul
 echo =====================================================
-echo  LOCAL SHORTS STUDIO v3.8 - one-click start
+echo  LOCAL SHORTS STUDIO v3.9 - one-click start
 echo =====================================================
 echo  First start installs everything it needs (5-10 minutes).
 echo  Later starts take a few seconds. Keep this window open.

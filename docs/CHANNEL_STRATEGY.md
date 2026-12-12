@@ -32,6 +32,15 @@ What protects you, and what this pipeline does:
 `python -m studio.pipeline rerender <id> --voice my_take.m4a` rebuilds the video around it with the same
 mastering chain.
 
+### v3.9: what the studio now does automatically
+- Every script has the channel's own **takeaway** line (our commentary), not only facts.
+- Scripts, titles and pictures are kept **advertiser-friendly**: battles without gore, deaths stated plainly,
+  no profanity, no blaming a community. Graphic war content gets no ads in any context.
+- Each video is compared with your **last 15** so openings, title shapes, first shots and music moods rotate.
+- The **readiness score** in Review & upload shows what still needs you before you approve.
+- AI disclosure: since May 2026 YouTube labels undisclosed realistic AI by itself, so we always disclose. The
+  label does not reduce reach or earnings.
+
 ## 3. Positioning
 - **Niche:** "Untold stories of Indian history" in Hindi. Keep it narrow for the first 100 videos.
 - **Channel promise** (bio and banner): *"इतिहास की वो कहानियाँ जो किताबों में नहीं मिलीं, 60 सेकंड में, सबूत के साथ।"*
@@ -49,9 +58,10 @@ Make a YouTube playlist per series and add each Short after upload (one tap in S
 
 ## 5. What makes a Short work (and what the pipeline enforces)
 - **0-1.5 s:** a striking image plus an on-screen hook question plus a sound hit. If they don't stop, nothing else matters.
+- **By scene 3:** open the question the viewer needs answered. **Around the middle:** a twist or second hook.
 - **Every 2-3 s:** something changes: a new image, a punch-in, a sound.
 - **No dead air:** silence is trimmed between scenes.
-- **A payoff that keeps the hook's promise.** The last line loops back or asks a real question; pin that question
+- **A payoff that keeps the hook's promise** (the title too: pick the title option the video pays off best). The last line loops back or asks a real question; pin that question
   as a comment (it's saved in `meta.json` as `pinned_comment`).
 - **Length:** 35-50 s is the sweet spot for story Shorts.
 
@@ -59,6 +69,9 @@ Make a YouTube playlist per series and add each Short after upload (one tap in S
 - 2 Shorts a day at fixed times (09:30 and 18:30 IST in `config.toml`). Consistency beats volume.
 - If quality drops, post 1 a day. A weak video drags down how YouTube tests the next one.
 - Weekly: 1 long-form video once that mode exists, plus 1 community post or poll.
+
+Benchmarks for the Shorts feed: **viewed vs swiped away** around 70% is excellent and under 30% stops
+distribution; **average % viewed** above 70% is excellent. Shorts revenue is paid on engaged views, so replays help.
 
 ## 7. Weekly review (30 minutes, every Sunday)
 In YouTube Studio > Analytics, for each Short:

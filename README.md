@@ -1,4 +1,4 @@
-# Local Shorts Studio v3.8
+# Local Shorts Studio v3.9
 
 Makes finished, upload-ready YouTube Shorts (Hindi history / mysteries by default) on your own Windows PC,
 using free AI services: research, fact-checked script, images, narration, motion, captions, music and QA.
@@ -17,6 +17,8 @@ That's it. The first start sets everything up by itself (5-10 minutes, needs int
 - opens the dashboard in your browser (`http://localhost:8501`). Keep the black window open while you work.
 
 In the dashboard, press **⚡ AUTO: make a complete video** on tab 1, then watch and approve it in **Review & upload**.
+Each video gets a **YouTube readiness score** (ad safety, facts, retention, originality, disclosure) and three
+title options to pick from. Step-by-step help for your PC: [docs/RUN_ON_YOUR_PC.md](docs/RUN_ON_YOUR_PC.md).
 
 Later starts take a few seconds. Your keys and settings are also saved in your Windows user profile, so a
 newer download of the studio finds them automatically.
@@ -47,3 +49,4 @@ If something fails, the window stays open; details are in `logs\startup.log` and
 
 For developers: `python -m pytest` runs the tests; `python -m studio.pipeline auto` makes one video from the command line.
 Full documentation: [docs/FULL_GUIDE.md](docs/FULL_GUIDE.md).
+What YouTube requires and how the studio follows it: [docs/YOUTUBE_READINESS_RESEARCH.md](docs/YOUTUBE_READINESS_RESEARCH.md).

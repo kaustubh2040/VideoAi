@@ -260,7 +260,7 @@ def start_streamlit(py):
 
 def main():
     os.chdir(ROOT)
-    message('Local Shorts Studio v3.8 starting')
+    message('Local Shorts Studio v3.9 starting')
     if sys.version_info < (3, 11) or sys.version_info >= (3, 13):
         raise RuntimeError('Python 3.11 or 3.12 (64-bit) required. Detected: ' + sys.version)
     restore_settings()
