@@ -94,9 +94,38 @@ def _load_bgr(path: Path, W: int = 576, H: int = 1024):
 
 
 # ------------------------------------------------------------------ local analysis
+YUNET = Path(__file__).resolve().parents[1] / "assets" / "models" / "face_detection_yunet_2023mar.onnx"
+FACES_V = 3  # v4.2: YuNet faces (much better than Haar on painted/AI pictures)
+
+
+def detect_faces_yunet(bgr, threshold: float = 0.75) -> list[list[float]] | None:
+    """YuNet (OpenCV Zoo, MIT). None when the model or OpenCV support is missing."""
+    if cv2 is None or bgr is None or not YUNET.is_file() or not hasattr(cv2, "FaceDetectorYN"):
+        return None
+    try:
+        H, W = bgr.shape[:2]
+        s = 640.0 / max(H, W)
+        small = cv2.resize(bgr, (max(1, int(W * s)), max(1, int(H * s))))
+        det = cv2.FaceDetectorYN.create(str(YUNET), "", (small.shape[1], small.shape[0]), threshold, 0.3, 50)
+        _, found = det.detect(small)
+    except Exception:
+        return None
+    out = []
+    for f in (found if found is not None else []):
+        x, y, w, h = (float(v) / s for v in f[:4])
+        if w < W * .03:
+            continue
+        out.append([max(0.0, x / W), max(0.0, y / H), min(1.0, (x + w) / W), min(1.0, (y + h) / H)])
+    out.sort(key=lambda b: -(b[2] - b[0]) * (b[3] - b[1]))
+    return [[round(v, 4) for v in b] for b in out[:6]]
+
+
 def detect_faces(bgr) -> list[list[float]]:
     if cv2 is None or bgr is None:
         return []
+    yn = detect_faces_yunet(bgr)
+    if yn is not None:
+        return yn
     H, W = bgr.shape[:2]
     gray = cv2.equalizeHist(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY))
     try:
@@ -282,6 +311,15 @@ def analyze(cfg, image: Path, scene: dict | None = None, *, use_ai: bool = True)
             data = json.loads(cp.read_text(encoding="utf-8"))
             if data.get("hash") == digest and data.get("version") == VERSION and \
                     (data.get("source") == "gemini-vision" or not use_ai or not secret("GEMINI_API_KEY")):
+                if data.get("faces_v") != FACES_V:  # v4.2: add the better local faces, no new AI request
+                    try:
+                        found = detect_faces(_load_bgr(image))
+                        merged = {tuple(b) for b in (data.get("faces") or [])} | {tuple(b) for b in found}
+                        data["faces"] = [list(b) for b in sorted(merged, key=lambda b: -(b[2] - b[0]) * (b[3] - b[1]))][:6]
+                        data["faces_v"] = FACES_V
+                        cp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+                    except Exception:
+                        pass
                 return data
         except (OSError, ValueError):
             pass
@@ -294,7 +332,7 @@ def analyze(cfg, image: Path, scene: dict | None = None, *, use_ai: bool = True)
         raw = _gemini_vision(cfg, image, scene.get("narration", ""), scene.get("image_prompt", ""))
         if raw:
             result = parse_ai(raw, result)
-    result.update({"hash": digest, "version": VERSION})
+    result.update({"hash": digest, "version": VERSION, "faces_v": FACES_V})
     try:
         cp.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     except OSError:

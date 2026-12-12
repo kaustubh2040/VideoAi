@@ -1,4 +1,4 @@
-# Local Shorts Studio v4.1
+# Local Shorts Studio v4.2
 
 Makes finished, upload-ready YouTube Shorts (Hindi history / mysteries by default) on your own Windows PC,
 using free AI services: research, fact-checked script, images, narration, motion, captions, music and QA.
@@ -24,6 +24,12 @@ disclosure) and three title options to pick from. Step-by-step help for your PC:
 ([docs/YOUTUBE_SETUP.md](docs/YOUTUBE_SETUP.md)), then **✅ Approve & upload to YouTube** schedules the video at
 your next publish time, adds it to your series playlist and posts its question as the first comment. A video that
 failed QA can still be uploaded after you tick that you checked the problems.
+
+New in v4.2 ([release notes](docs/RELEASE_v4.2.md)): the map is a small see-through inset, and maps,
+clocks, timelines and fact tags are placed in the emptiest part of each picture, never on a face. A new
+local face finder (YuNet, MIT licence) catches faces the old one missed. "आगरा से गोवा तक" now draws a route.
+The real-photo tag and credit stay fully on screen, and an old manuscript is no longer shown as evidence for a
+much later story.
 
 New in v4.1 ([release notes](docs/RELEASE_v4.1.md)): every topic gets its own edit style (8 styles), 11 kinds of
 transition each with its own small sound, and animated effects placed on the spoken word: a map that pins the

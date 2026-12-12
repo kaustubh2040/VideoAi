@@ -246,3 +246,76 @@ class TestGraphicsAndParticles(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestV42Placement(unittest.TestCase):
+    """v4.2: small see-through map, graphics in empty space, never on a face."""
+
+    def _scene(self, faces, subject=None):
+        return {"kind": "image", "audio": {"duration": 6.0, "words": []},
+                "intel": {"faces": faces, "subject": {"box": subject or [0.3, 0.1, 0.7, 0.6]}, "focus": []}}
+
+    def test_best_spot_avoids_a_face(self):
+        from studio import layout
+        boxes = layout.scene_boxes(self._scene([[0.05, 0.15, 0.40, 0.35]]), 0, 5)
+        x, y, cost = layout.best_spot(1080, 1920, 432, 432, boxes)
+        self.assertLess(layout.face_cover(x, y, 432, 432, 1080, 1920, boxes), 0.02)
+
+    def test_two_people_both_kept_clear(self):
+        from studio import effects, gazetteer
+        sc = self._scene([[0.10, 0.20, 0.30, 0.32], [0.68, 0.22, 0.88, 0.34]], [0.05, 0.15, 0.95, 0.9])
+        it = {"type": "route", "start": 0.0, "end": 4.0, "places": gazetteer.find("आगरा से गोवा")}
+        lines = effects.graphic_events({"graphics": [it]}, [sc], {"width": 1080, "height": 1920})
+        self.assertTrue(lines)
+        from studio import layout
+        x, y, w, h = it["placed"]
+        self.assertLessEqual(w, 432)  # small inset, not a full-width card
+        self.assertLess(layout.face_cover(x, y, w, h, 1080, 1920, layout.scene_boxes(sc, 0, 4)), 0.05)
+
+    def test_close_up_crop_moves_the_face_box(self):
+        from studio import layout
+        for got, want in zip(layout.map_box([0.4, 0.4, 0.6, 0.6], [0.25, 0.25, 0.75, 0.75]), [0.3, 0.3, 0.7, 0.7]):
+            self.assertAlmostEqual(got, want)
+        self.assertIsNone(layout.map_box([0.0, 0.0, 0.1, 0.1], [0.25, 0.25, 0.75, 0.75]))
+
+    def test_map_card_is_see_through(self):
+        cv = explainer.Canvas(1080, 1920)
+        fx_graphics.map_events(cv, 0, 3, gazetteer.find("आगरा"), pos=(50, 260))
+        card = cv.lines[0]
+        self.assertIn(r"\1a&H88&", card)
+        self.assertEqual(fx_graphics.map_size(1080), 432)
+
+    def test_from_to_route_with_hindi_vowel_signs(self):
+        self.assertTrue(effects.MOVE.search("आगरा से गोवा तक संदेश भेजने में महीनों लगते थे।"))
+
+    def test_second_map_must_show_a_new_place(self):
+        plan = {"scenes": [{"narration": "1630 के आगरा में जासूस थे", "image_prompt": "man"},
+                           {"narration": "खबरें बाहर जाती थीं", "image_prompt": "men"},
+                           {"narration": "आगरा से गोवा तक संदेश भेजने में महीनों लगते थे", "image_prompt": "camels"},
+                           {"narration": "अंत", "image_prompt": "court"}]}
+        scenes = [_scene(s["narration"], 4.0) for s in plan["scenes"]]
+        items = effects.plan(plan, scenes, None, hook_end=1.0)["items"]
+        maps = [i for i in items if i["type"] in ("map", "route")]
+        self.assertEqual([m["type"] for m in maps], ["route"])
+
+    def test_fact_tag_moves_off_a_head(self):
+        from studio import layout
+        boxes = layout.scene_boxes(self._scene([[0.35, 0.10, 0.65, 0.25]]), 0, 4)
+        lines = explainer.card_events("1630", {"width": 1080, "height": 1920}, 0, 3, boxes=boxes)
+        import re as _re
+        m = _re.search(r"\\move\((-?\d+),(\d+)", lines[0])
+        self.assertTrue(m)
+        self.assertGreater(int(m.group(2)), round(1920 * 0.075))  # not left at the top over the head
+
+    def test_old_manuscript_is_not_evidence_for_a_later_story(self):
+        from studio import archival
+        self.assertTrue(archival.too_old({"author": "Afonso (fl. 1394)", "title": "Carta"}, 1630))
+        self.assertFalse(archival.too_old({"title": "Agra Fort 2015.jpg"}, 1630))
+        self.assertFalse(archival.too_old({"title": "Letter", "date": "1628"}, 1630))
+
+    def test_local_face_finder_loads(self):
+        import numpy as np
+        from studio import scene_intel
+        out = scene_intel.detect_faces_yunet(np.zeros((1024, 576, 3), dtype=np.uint8))
+        self.assertEqual(out, [])
+        self.assertTrue(scene_intel.YUNET.is_file())

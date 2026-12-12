@@ -58,11 +58,27 @@ def search(query: str, limit: int = 12, timeout: int = 30) -> list[dict]:
                     "mime": info.get("mime", ""),
                     "license": _strip((meta.get("LicenseShortName") or {}).get("value", "")),
                     "author": _strip((meta.get("Artist") or {}).get("value", ""))[:80] or "unknown",
-                    "description": _strip((meta.get("ImageDescription") or {}).get("value", ""))[:300]})
+                    "description": _strip((meta.get("ImageDescription") or {}).get("value", ""))[:300],
+                    "date": _strip((meta.get("DateTimeOriginal") or {}).get("value", ""))[:60]})
     return out
 
 
-def pick(results: list[dict], query: str, used: set | None = None) -> dict | None:
+def item_years(r: dict) -> list[int]:
+    """Years named in a file's title, date, author or description (e.g. "fl. 1394")."""
+    text = " ".join(str(r.get(k, "")) for k in ("title", "date", "author", "description"))
+    return [int(y) for y in re.findall(r"(?<!\d)(1[0-9]{3}|[5-9][0-9]{2}|20[0-2][0-9])(?!\d)", text)]
+
+
+def too_old(r: dict, story_year: int | None, slack: int = 120) -> bool:
+    """v4.2: a document made long BEFORE the story is not evidence for it (the uploaded video showed a
+    1394 manuscript as a Mughal-era report). A modern photo of an old monument is fine."""
+    if not story_year:
+        return False
+    ys = item_years(r)
+    return bool(ys) and max(ys) < story_year - slack
+
+
+def pick(results: list[dict], query: str, used: set | None = None, story_year: int | None = None) -> dict | None:
     """The first result that is licensed for a monetised video, big enough and actually about the query."""
     used = used or set()
     want = _words(query)
@@ -71,6 +87,8 @@ def pick(results: list[dict], query: str, used: set | None = None) -> dict | Non
         if r["title"] in used or not license_ok(r["license"]):
             continue
         if r["mime"] not in ("image/jpeg", "image/png") or min(r["width"], r["height"]) < 700:
+            continue
+        if too_old(r, story_year):
             continue
         have = set(_words(r["title"] + " " + r["description"]))
         if sum(w in have for w in want) >= need:
@@ -105,32 +123,41 @@ def compose(data: bytes, out: Path, w: int, h: int, item: dict) -> Path:
     bg = bg.crop((left, top, left + w, top + h)).filter(ImageFilter.GaussianBlur(28))
     bg = ImageEnhance.Brightness(bg).enhance(0.45)
     fg = src.copy()
-    fit = min(w * 0.94 / fg.width, h * 0.62 / fg.height)
+    # v4.2: keep everything inside the centre 80 %, so the camera's slow push never cuts the tag
+    # or the credit, and below the source tag at the top of the screen
+    fit = min(w * 0.80 / fg.width, h * 0.52 / fg.height)
     fg = fg.resize((max(1, round(fg.width * fit)), max(1, round(fg.height * fit))))
-    x, y = (w - fg.width) // 2, round(h * 0.40 - fg.height / 2)
-    y = max(round(h * 0.16), y)
+    x, y = (w - fg.width) // 2, round(h * 0.42 - fg.height / 2)
+    y = max(round(h * 0.22), y)
     bg.paste(fg, (x, y))
     d = ImageDraw.Draw(bg)
     tag, f_tag = "REAL PHOTO", _font(round(w * 0.045))
     tw = d.textlength(tag, font=f_tag)
     pad = round(w * 0.02)
     ty = y - round(w * 0.075)
-    d.rounded_rectangle((x, ty, x + tw + 2 * pad, ty + round(w * 0.06)), radius=pad, fill=(255, 200, 48))
-    d.text((x + pad, ty + round(w * 0.006)), tag, font=f_tag, fill=(20, 12, 8))
-    f_cr = _font(max(12, round(w * 0.022)))
-    credit = f"{item['author']} · {item['license']} · Wikimedia Commons"[:90]
-    d.text((x, y + fg.height + round(w * 0.012)), credit, font=f_cr, fill=(235, 235, 235))
+    tx = round((w - tw - 2 * pad) / 2)
+    d.rounded_rectangle((tx, ty, tx + tw + 2 * pad, ty + round(w * 0.06)), radius=pad, fill=(255, 200, 48))
+    d.text((tx + pad, ty + round(w * 0.006)), tag, font=f_tag, fill=(20, 12, 8))
+    f_cr = _font(max(12, round(w * 0.024)))
+    author, tail = str(item.get("author", ""))[:60], f" · {item['license']} · Wikimedia Commons"
+    credit = author + tail
+    while d.textlength(credit, font=f_cr) > w * 0.78 and len(author) > 4:
+        author = author[:-2].rstrip()  # shorten the name, never the licence
+        credit = author + "…" + tail
+    cw = d.textlength(credit, font=f_cr)
+    d.text((round((w - cw) / 2), y + fg.height + round(w * 0.014)), credit, font=f_cr, fill=(235, 235, 235))
     out.parent.mkdir(parents=True, exist_ok=True)
     bg.save(out, "PNG")
     return out
 
 
-def find_image(query: str, out: Path, w: int, h: int, used: set | None = None, log=print) -> dict | None:
+def find_image(query: str, out: Path, w: int, h: int, used: set | None = None, log=print,
+               story_year: int | None = None) -> dict | None:
     """Search, pick, download and compose. Returns credit info, or None (the scene falls back to an AI image)."""
     if not query or not query.strip():
         return None
     try:
-        item = pick(search(query), query, used)
+        item = pick(search(query), query, used, story_year=story_year)
         if not item or not item.get("url"):
             log(f"  real photo: nothing free to use for '{query}'")
             return None

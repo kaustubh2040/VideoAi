@@ -133,6 +133,15 @@ def enforce_runtime(audio: list[dict], cfg: dict, folder: Path) -> list[dict]:
 
 
 # ---------------------------------------------------------------- one video
+def story_year(plan: dict) -> int | None:
+    """The year the story is set in (the most common year named in the narration), if any."""
+    from collections import Counter
+    from .effects import YEAR_RE
+    years = [int(y) for sc in plan.get("scenes", [])
+             for y in YEAR_RE.findall(str(sc.get("narration", "")).translate(str.maketrans("०१२३४५६७८९", "0123456789")))]
+    return Counter(years).most_common(1)[0][0] if years else None
+
+
 def new_folder(topic) -> Path:
     stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", topic["topic"]).strip("_")[:40].strip("_") or "video"
@@ -177,7 +186,8 @@ def generate_visuals(cfg, folder: Path, plan: dict, scenes_p: list[dict], *, for
         if s.get("visual") == "archival" and cfg.get("archival", {}).get("enabled", True) and not _is_mock(cfg):
             from . import archival
             w, h = int(cfg["images"].get("width", 896)), int(cfg["images"].get("height", 1600))
-            item = archival.find_image(s.get("archival_query", ""), out, w, h, arch_used, log)
+            item = archival.find_image(s.get("archival_query", ""), out, w, h, arch_used, log,
+                                       story_year=story_year(plan))
             if item:
                 info = {k: item[k] for k in ("title", "author", "license", "page", "credit")}
                 side.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")

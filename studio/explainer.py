@@ -662,8 +662,10 @@ def hook_events(hook: str, rc: dict, y: int, end: float) -> list[str]:
     return cv.lines
 
 
-def card_events(text: str, rc: dict, a: float, b: float) -> list[str]:
-    """Fact card (date/place label) as a small glass tag at the top, instead of floating text."""
+def card_events(text: str, rc: dict, a: float, b: float, boxes=None) -> list[str]:
+    """Fact card (date/place label) as a small glass tag at the top, instead of floating text.
+    v4.2: `boxes` = what is on screen meanwhile (layout.timeline_boxes); a tag that would sit on a
+    face or head moves to the emptiest spot instead."""
     W, H = int(rc.get("width", 1080)), int(rc.get("height", 1920))
     z = H / 1920
     cv = Canvas(W, H)
@@ -671,6 +673,10 @@ def card_events(text: str, rc: dict, a: float, b: float) -> list[str]:
     size = 60
     w = text_width(txt, size * z) + 90 * z
     x, y = round((W - w) / 2), round(H * 0.075)
+    if boxes:
+        from . import layout
+        if layout.face_cover(x, y, w, 102 * z, W, H, boxes) > 0.02:
+            x, y, _ = layout.best_spot(W, H, w, 102 * z, boxes, y_min=0.06)
     cv.panel(a, b, x, y, w, 102 * z, alpha="&H48&")
     cv.text(a + .1, b, x + 46 * z, y + 13 * z, txt, "XSmall", extra=rf"\fs{round(size * z)}")
     return cv.lines

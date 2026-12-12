@@ -59,7 +59,7 @@ WEATHER_RULES = [
 ]
 FIGURATIVE = re.compile(r"(बिजली\s*(?:बनकर|की तरह|सी)|तूफ़ान\s*(?:खड़ा|मचा|ला दिया|की तरह)|तूफान\s*(?:खड़ा|मचा|की तरह)|"
                         r"आग\s*बबूला|दिल में आग|आग लगा दी .*?(?:मन|दिल)|पेट की आग|धूल चटा|धूल में मिला)")
-MOVE = re.compile(r"(से\b.*\b(?:तक|की ओर|की तरफ़|की तरफ)|भेजा|भेजे|रवाना|निकल(?:ा|े|ी)|पहुँच|पहुंच|यात्रा|सफ़र|सफर|"
+MOVE = re.compile(r"(से\s.*?(?:तक|की ओर|की तरफ़|की तरफ)|भेजा|भेजे|रवाना|निकल(?:ा|े|ी)|पहुँच|पहुंच|यात्रा|सफ़र|सफर|"
                   r"कूच|चढ़ाई|लौट)")
 YEAR_RE = re.compile(r"(?<!\d)(1[0-9]{3}|[5-9][0-9]{2}|20[0-2][0-9])(?!\d)")
 
@@ -226,6 +226,11 @@ def plan(plan_doc: dict, scenes: list[dict], template: dict | None, *, cfg: dict
                     or c["scene"] in avoid_scenes:
                 continue
             group = {"timelapse": "clock", "route": "map"}.get(c["type"], c["type"])  # one clock face per video
+            if group == "map":  # a second map must show somewhere new, not the same pin again
+                names = {p["name"] for p in c["places"]}
+                if any(names <= {p["name"] for p in ch.get("places", [])} for ch in chosen
+                       if ch["type"] in ("map", "route")):
+                    continue
             if seen_kinds.get(group, 0) >= (2 if group == "map" else 1):
                 continue
             want = {"map": 3.0, "route": 3.6, "clock": 2.7, "timelapse": 2.9, "timeline": 2.7}[c["type"]]
@@ -295,8 +300,8 @@ def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | Non
             cache.write_text(json.dumps(decided, ensure_ascii=False, indent=1), encoding="utf-8")
         except OSError:
             pass
-    cv = explainer.Canvas(W, H)
-    overlays, cues, shown = [], [], []
+    cv = explainer.Canvas(W, H)  # timing dry-run only; the real drawing is placed in graphic_events
+    overlays, cues, shown, graphics = [], [], [], []
     fx_dir = folder / "effects"
     sfx_db = float((template or {}).get("sfx_db", -16)) + 16 + 3  # effects sit a little above transitions
     pscenes = plan_doc.get("scenes", [])
@@ -359,6 +364,8 @@ def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | Non
                     cue("drone_dark", a, -28, dur=b - a, loop=True, fade=0.8)
             else:
                 continue
+            if kind in GRAPHICS:
+                graphics.append(it)  # drawn later, once the camera shots are known (graphic_events)
             shown.append({"type": kind, "scene": it["scene"], "start": a, "end": b,
                           "label": it.get("label") or it.get("anchor") or
                           ", ".join(p.get("name", "") for p in it.get("places", [])),
@@ -367,7 +374,7 @@ def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | Non
             log(f"  ! effect {kind} in scene {it.get('scene')} skipped: {str(exc)[:140]}")
     graphic_scenes = {s["scene"] for s in shown if s["type"] in GRAPHICS}
     log(f"  effects: {len(shown)} ({', '.join(s['type'] for s in shown) or 'none'})")
-    return {"ass": cv.lines, "overlays": overlays, "cues": cues, "shown": shown,
+    return {"ass": [], "graphics": graphics, "overlays": overlays, "cues": cues, "shown": shown,
             "graphic_scenes": sorted(graphic_scenes), "min_ok": len(shown) >= int((cfg or {}).get("effects", {}).get("min_effects", 3))}
 
 
@@ -378,3 +385,57 @@ def trim_beats(beat_plan: dict | None, graphic_scenes: list[int]) -> dict | None
     beats = {k: [b for b in v if int(k) not in graphic_scenes or b.get("type") in ("source", "legend")]
              for k, v in (beat_plan.get("beats") or {}).items()}
     return {**beat_plan, "beats": {k: v for k, v in beats.items() if v}}
+
+
+def graphic_events(fx: dict | None, scenes: list[dict], rc: dict, log=print) -> list[str]:
+    """v4.2: draw the maps, clocks and timelines in the emptiest part of the picture.
+
+    Runs after the camera shots are planned, so faces and the subject are known on screen for the
+    exact seconds each graphic is visible. A graphic that would still sit on a face gets smaller and
+    moves to the emptiest corner; if even that covers a face it is drawn smaller still, never larger."""
+    from . import layout
+    items = list((fx or {}).get("graphics") or [])
+    if not items:
+        return []
+    W, H = int(rc.get("width", 1080)), int(rc.get("height", 1920))
+    cv = explainer.Canvas(W, H)
+    z = cv.z
+    for it in items:
+        kind, a, b = it["type"], float(it["start"]), float(it["end"])
+        boxes = layout.timeline_boxes(scenes, a, b)
+        try:
+            if kind in ("map", "route"):
+                size = fx_graphics.map_size(W)
+                for scale in (1.0, 0.85, 0.72):
+                    s_ = round(size * scale)
+                    x, y, cost = layout.best_spot(W, H, s_, s_ + round(40 * z), boxes)
+                    if layout.face_cover(x, y, s_, s_, W, H, boxes) < 0.04:
+                        break
+                fx_graphics.map_events(cv, a, b, it["places"], route=(kind == "route"), pos=(x, y), size=s_)
+                it["placed"] = [x, y, s_, s_]
+            elif kind in ("clock", "timelapse"):
+                label = it.get("label", "")
+                w, h = fx_graphics.clock_box(cv, label)
+                R = round(fx_graphics.CLOCK_R * z)
+                for scale in (1.0, 0.85, 0.72):
+                    ws, hs = round(w * scale), round(h * scale)
+                    x, y, cost = layout.best_spot(W, H, ws, hs, boxes)
+                    if layout.face_cover(x, y, ws, hs, W, H, boxes) < 0.04:
+                        break
+                Rs = round(R * scale)
+                centre = (x + ws // 2, y + round(10 * z) + Rs)
+                if kind == "clock":
+                    fx_graphics.clock_events(cv, a, b, hour=it["hour"], minute=it.get("minute", 0), label=label,
+                                             centre=centre, radius=Rs)
+                else:
+                    fx_graphics.clock_events(cv, a, b, spin_hours=it["hours"], label=label, centre=centre, radius=Rs)
+                it["placed"] = [x, y, ws, hs]
+            elif kind == "timeline":
+                above, below = round(fx_graphics.TIMELINE_ABOVE * z), round(fx_graphics.TIMELINE_BELOW * z)
+                x, y, cost = layout.best_spot(W, H, W - round(120 * z), above + below, boxes, centre_only=True)
+                fx_graphics.timeline_events(cv, a, b, int(it["year"]), it.get("label", ""),
+                                            other_years=it.get("others"), line_y=y + above)
+                it["placed"] = [x, y, W - round(120 * z), above + below]
+        except Exception as exc:  # one graphic must never stop the video
+            log(f"  ! {kind} graphic skipped: {str(exc)[:140]}")
+    return cv.lines

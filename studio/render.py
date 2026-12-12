@@ -378,7 +378,12 @@ def write_ass(words: list[dict], hook: str, path: Path, rc: dict, total: float,
             continue
         if int(c.get('scene', -1)) in x_used:
             continue  # the explainer already shows this fact, animated and placed
-        lines.extend(explainer.card_events(_clean(c['text']), rc, start, end))
+        try:
+            from . import layout
+            card_boxes = layout.timeline_boxes(scenes or [], start, end)
+        except Exception:
+            card_boxes = None
+        lines.extend(explainer.card_events(_clean(c['text']), rc, start, end, boxes=card_boxes))
     if hook:
         first_image = scene_images[0] if scene_images else None
         y=smart_graphics.overlay_y(first_image,kind='hook',output_height=H)
@@ -470,6 +475,18 @@ def render_clips(folder: Path, scenes: list[dict], rc: dict, workers: int = 3,
     return clips, [item[2] for item in jobs], fades
 
 
+def _effect_graphics(effects, scenes, rc):
+    """v4.2: maps, clocks and timelines placed in empty space, now that the camera shots are known."""
+    if not (effects or {}).get("graphics"):
+        return []
+    try:
+        from . import effects as effects_mod
+        return effects_mod.graphic_events(effects, scenes, rc)
+    except Exception as exc:  # graphics must never stop a video
+        print(f"  ! effect graphics skipped: {str(exc)[:160]}")
+        return []
+
+
 def assemble(folder: Path, scenes: list[dict], hook: str, rc: dict, music: Path | None,
              narration: Path, fx_bed: Path | None = None, workers: int = 3, mc: dict | None = None,
              cinematic: dict | None = None, visual_plan: dict | None = None,
@@ -496,7 +513,7 @@ def assemble(folder: Path, scenes: list[dict], hook: str, rc: dict, music: Path 
     write_ass(words, hook, folder / "captions.ass", rc, total, cards,
               scene_images=[Path(s["src"]) for s in scenes if s.get("kind") == "image"],
               visual_plan=visual_plan, scenes=scenes, beat_plan=beat_plan,
-              extra_events=(effects or {}).get("ass", []))
+              extra_events=list((effects or {}).get("ass", [])) + _effect_graphics(effects, scenes, rc))
 
     lufs = rc.get("target_lufs", -14)
     norm = f"loudnorm=I={lufs}:TP=-1.5:LRA=11,aresample=48000"

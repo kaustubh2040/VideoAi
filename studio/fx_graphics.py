@@ -69,23 +69,35 @@ def _path(points: list[tuple[float, float]], closed: bool = True) -> str:
 
 def _card(cv: Canvas, a: float, b: float, x: int, y: int, w: int, h: int):
     z = cv.z
-    cv.ev(18, a, b, "XPanel", rf"\an7\pos({x},{y})\p1\bord{max(2, round(3 * z))}\3c{GOLD}\1c{SEA}\1a&H18&\shad0"
-          rf"\fad(200,260)", rrect(w, h, 26 * z) + r"{\p0}")
+    # v4.2: see-through glass, so the picture stays visible behind the map
+    cv.ev(18, a, b, "XPanel", rf"\an7\pos({x},{y})\p1\bord{max(1, round(2 * z))}\3c{GOLD}\3a&H50&\1c{SEA}\1a&H88&"
+          rf"\shad0\blur1\fscx92\fscy92\t(0,240,\fscx100\fscy100)\fad(200,260)", rrect(w, h, 22 * z) + r"{\p0}")
+
+
+MAP_SIZE = 0.40    # v4.2: a small inset map (share of the screen width)
+CLOCK_R = 112     # clock radius in px at 1920 high
+
+
+def map_size(W: int) -> int:
+    return round(W * MAP_SIZE)
 
 
 def map_events(cv: Canvas, a: float, b: float, places: list[dict], *, route: bool = False,
-               caption: str = "") -> None:
-    """places: [{'name','lat','lon','kind'}] (1 = pin, 2 with route=True = journey)."""
+               caption: str = "", pos: tuple[int, int] | None = None, size: int | None = None) -> None:
+    """places: [{'name','lat','lon','kind'}] (1 = pin, 2 with route=True = journey).
+    pos = top-left of the square card (chosen by layout.best_spot), size = its side in px."""
     W, H, z = cv.W, cv.H, cv.z
-    size = round(min(W - 150 * z, H * 0.44))
-    x0, y0 = round((W - size) / 2), round(H * 0.145)
+    size = int(size or map_size(W))
+    x0, y0 = pos if pos else (round((W - size) / 2), round(H * 0.145))
+    z = z * 0.72 * max(0.75, min(1.25, size / max(1, map_size(W))))  # pins and labels sized to the card
     _card(cv, a, b, x0, y0, size, size)
-    pad = round(10 * z)
+    pad = round(8 * z)
     clip = rf"\clip({x0 + pad},{y0 + pad},{x0 + size - pad},{y0 + size - pad})"
-    proj = Projection(places, x0, y0, size, min_span=16.0 if not route else 14.0)
+    # zoomed out far enough to recognise the coastline of the subcontinent around the pin
+    proj = Projection(places, x0, y0, size, min_span=24.0 if not route else 16.0)
     data = map_data()
     # land: one drawing per coastline ring, slowly "breathing in" (a gentle camera push)
-    land_tags = rf"\an7\pos(0,0){clip}\p1\bord{max(1, round(1.6 * z))}\3c{LAND_EDGE}\1c{LAND}\1a&H10&\shad0\fad(260,260)"
+    land_tags = rf"\an7\pos(0,0){clip}\p1\bord{max(1, round(1.4 * z))}\3c{LAND_EDGE}\3a&H30&\1c{LAND}\1a&H58&\shad0\fad(260,260)"
     for ring in data.get("land", []):
         pts = [proj.xy(lon, lat) for lon, lat in ring]
         xs, ys = [p[0] for p in pts], [p[1] for p in pts]
@@ -104,12 +116,6 @@ def map_events(cv: Canvas, a: float, b: float, places: list[dict], *, route: boo
             if d:
                 cv.ev(19, a + .2, b, "XPanel", rf"\an7\pos(0,0){clip}\p1\1a&HFF&\bord{max(1, round(1.4 * z))}"
                       rf"\3c{RIVER}\3a&H40&\shad0\fad(300,260)", d + r"{\p0}")
-    # compass mark, small, top-right of the card
-    nx, ny = x0 + size - 70 * z, y0 + 70 * z
-    cv.ev(21, a + .3, b, "XPanel", rf"\an7\pos({round(nx)},{round(ny)})\p1\bord0\shad0\1c{GOLD}\1a&H30&\fad(200,200)",
-          f"m 0 {round(-34 * z)} l {round(11 * z)} 0 l 0 {round(-8 * z)} l {round(-11 * z)} 0" + r"{\p0}")
-    cv.ev(21, a + .3, b, "XSmall", rf"\an5\pos({round(nx)},{round(ny + 30 * z)})\fs{round(34 * z)}\bord1\fad(200,200)", "N")
-
     pins = [proj.xy(p["lon"], p["lat"]) for p in places]
     if route and len(places) >= 2:
         (ax, ay), (bx, by) = pins[0], pins[1]
@@ -162,12 +168,12 @@ def map_events(cv: Canvas, a: float, b: float, places: list[dict], *, route: boo
         # label: the place name exactly as spoken
         label = _safe(p.get("name", ""), 24)
         if label:
-            size_t = 62
-            tw = text_width(label, size_t * z) + 46 * z
-            lx = max(x0 + 24 * z, min(x0 + size - 24 * z - tw, px - tw / 2))
-            ly = py + 22 * z if py < y0 + size * 0.75 else py - 170 * z
-            cv.panel(t_pin + .3, b, round(lx), round(ly), round(tw), round(86 * z), alpha="&H30&", accent=False, slide=0)
-            cv.text(t_pin + .35, b, lx + 23 * z, ly + 6 * z, label, "XSmall", extra=rf"\fs{round(size_t * z)}")
+            fs = round(max(48 * cv.z, 62 * z))  # readable on a phone even on the small card
+            tw = text_width(label, fs) + 36 * cv.z
+            lx = max(x0 + 10 * cv.z, min(x0 + size - 10 * cv.z - tw, px - tw / 2))
+            ly = py + 18 * z if py < y0 + size * 0.72 else py - 70 * z - fs * 1.35
+            cv.panel(t_pin + .3, b, round(lx), round(ly), round(tw), round(fs * 1.35), alpha="&H30&", accent=False, slide=0)
+            cv.text(t_pin + .3, b, lx + 18 * cv.z, ly + fs * 0.08, label, "XSmall", extra=rf"\fs{fs}")
     if caption:
         cap = _safe(caption, 40)
         tw = text_width(cap, 56 * z) + 60 * z
@@ -176,14 +182,17 @@ def map_events(cv: Canvas, a: float, b: float, places: list[dict], *, route: boo
 
 
 def clock_events(cv: Canvas, a: float, b: float, *, hour: float | None = None, minute: float = 0.0,
-                 spin_hours: float | None = None, label: str = "") -> list[float]:
-    """Antique clock. Either sweeps to hour:minute, or spins through spin_hours. Returns tick times."""
+                 spin_hours: float | None = None, label: str = "", centre: tuple[int, int] | None = None,
+                 radius: int | None = None) -> list[float]:
+    """Antique clock. Either sweeps to hour:minute, or spins through spin_hours. Returns tick times.
+    centre = clock centre in px (layout.best_spot), radius in px."""
     W, H, z = cv.W, cv.H, cv.z
-    R = round(170 * z)
-    cx, cy = round(W / 2), round(H * 0.25)
+    R = int(radius or round(CLOCK_R * z))
+    cx, cy = centre if centre else (round(W / 2), round(H * 0.25))
+    z = z * R / max(1, round(170 * cv.z))  # marks and hands sized to the clock
     ticks: list[float] = []
     # face
-    cv.ev(19, a, b, "XPanel", rf"\an7\pos({cx},{cy})\p1\bord{max(3, round(7 * z))}\3c{GOLD}\1c{INK}\1a&H20&"
+    cv.ev(19, a, b, "XPanel", rf"\an7\pos({cx},{cy})\p1\bord{max(3, round(7 * z))}\3c{GOLD}\1c{INK}\1a&H58&"
           rf"\shad{max(1, round(3 * z))}\fscx60\fscy60\t(0,260,\fscx100\fscy100)\fad(150,260)", circle(R) + r"{\p0}")
     cv.ev(20, a + .05, b, "XPanel", rf"\an7\pos({cx},{cy})\p1\1a&HFF&\bord{max(1, round(2 * z))}\3c{GOLD}\3a&H60&\shad0"
           rf"\fscx60\fscy60\t(0,260,\fscx100\fscy100)\fad(150,260)", circle(R * 0.86) + r"{\p0}")
@@ -229,14 +238,27 @@ def clock_events(cv: Canvas, a: float, b: float, *, hour: float | None = None, m
         t += step
     if label:
         lab = _safe(label, 30)
-        tw = text_width(lab, 70 * z) + 70 * z
-        cv.panel(a + .3, b, round((W - tw) / 2), round(cy + R + 26 * z), round(tw), round(100 * z), alpha="&H38&")
-        cv.text(a + .38, b, W / 2, cy + R + 76 * z, lab, "XText", an=5, extra=rf"\fs{round(70 * z)}")
+        fs = round(max(56, 70 * z) * cv.z) if cv.z else 56
+        tw = text_width(lab, fs) + 60 * cv.z
+        lx = max(30 * cv.z, min(W - 30 * cv.z - tw, cx - tw / 2))
+        cv.panel(a + .3, b, round(lx), round(cy + R + 18 * cv.z), round(tw), round(fs * 1.4), alpha="&H40&",
+                 accent=False, slide=0)
+        cv.text(a + .38, b, lx + tw / 2, cy + R + 18 * cv.z + fs * 0.7, lab, "XText", an=5, extra=rf"\fs{fs}")
     return ticks
 
 
+def clock_box(cv: Canvas, label: str = "") -> tuple[int, int]:
+    """Width and height of the clock with its label, for layout."""
+    R = round(CLOCK_R * cv.z)
+    w = max(2 * R, (text_width(_safe(label, 30), 52 * cv.z) + 60 * cv.z) if label else 0)
+    return round(w + 20 * cv.z), round(2 * R + (100 * cv.z if label else 0) + 20 * cv.z)
+
+
+TIMELINE_ABOVE, TIMELINE_BELOW = 190, 64   # px (at 1920 high) above and below the line
+
+
 def timeline_events(cv: Canvas, a: float, b: float, year: int, label: str = "", *,
-                    other_years: list[int] | None = None) -> float:
+                    other_years: list[int] | None = None, line_y: int | None = None) -> float:
     """A marker slides along a time line and lands on `year`. Returns the landing time."""
     W, H, z = cv.W, cv.H, cv.z
     years = sorted({int(year), *[int(y) for y in (other_years or []) if 300 <= int(y) <= 2100]})
@@ -245,7 +267,7 @@ def timeline_events(cv: Canvas, a: float, b: float, year: int, label: str = "", 
     if hi - lo < 300:
         hi = lo + 300
     x0, x1 = round(90 * z), round(W - 90 * z)
-    y = round(H * 0.26)
+    y = int(line_y or round(H * 0.26))
     span = hi - lo
 
     def X(yr):
