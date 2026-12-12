@@ -156,6 +156,57 @@ def restore_topic_history():
         message('Imported previously used history topics to avoid repeating them.')
 
 
+def _ffmpeg_candidates():
+    appdata = os.getenv('LOCALAPPDATA', '')
+    found = []
+    if appdata:
+        found.append(Path(appdata) / 'Microsoft' / 'WinGet' / 'Links' / 'ffmpeg.exe')
+        found += list((Path(appdata) / 'Microsoft' / 'WinGet' / 'Packages').glob('Gyan.FFmpeg*/*/bin/ffmpeg.exe'))
+    found.append(Path('C:/ffmpeg/bin/ffmpeg.exe'))
+    return [p for p in found if p.is_file()]
+
+
+def ensure_ffmpeg():
+    """Find FFmpeg; on Windows install it once with winget when it is missing."""
+    if shutil.which('ffmpeg'):
+        return
+    found = _ffmpeg_candidates()
+    if not found and os.name == 'nt' and shutil.which('winget'):
+        message('FFmpeg not found. Installing it now (one time only)...')
+        subprocess.run(['winget', 'install', '--id', 'Gyan.FFmpeg', '-e', '--silent',
+                        '--accept-package-agreements', '--accept-source-agreements'], cwd=ROOT)
+        found = _ffmpeg_candidates()
+    if not found:
+        raise RuntimeError('FFmpeg not found. Install it with: winget install --id Gyan.FFmpeg -e '
+                           '(or from https://www.gyan.dev/ffmpeg/builds/) and start again.')
+    os.environ['PATH'] = str(found[0].parent) + os.pathsep + os.environ.get('PATH', '')
+    message('Using FFmpeg from ' + str(found[0].parent))
+
+
+def ask_for_keys_once():
+    """First run without keys: open .env in Notepad so the user can paste them, then continue."""
+    env = ROOT / '.env'
+    if credential_count(env) or os.name != 'nt' or not sys.stdin or not sys.stdin.isatty():
+        return
+    print()
+    print('=' * 60)
+    print(' API KEYS NEEDED (one time only, all have free plans)')
+    print('=' * 60)
+    print(' Notepad will open the .env file. Paste your keys after the = signs,')
+    print(' then SAVE (Ctrl+S) and CLOSE Notepad. The studio continues by itself.')
+    print('   Gemini (scripts):     https://aistudio.google.com/apikey')
+    print('   Groq (backup):        https://console.groq.com/keys')
+    print('   Cloudflare (images):  https://dash.cloudflare.com  (Account ID + Workers AI token)')
+    print(' You can skip this: the dashboard opens anyway and shows what is missing.')
+    print()
+    subprocess.run(['notepad.exe', str(env)])
+    if credential_count(env):
+        shutil.copy2(env, settings_store() / '.env')
+        message('API keys saved. They are kept for future downloads of the studio too.')
+    else:
+        message('No keys entered yet. Add them later in .env and restart.')
+
+
 def port_is_available(port):
     """Request an exclusive IPv4 bind; do not terminate other processes."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -209,23 +260,17 @@ def start_streamlit(py):
 
 def main():
     os.chdir(ROOT)
-    message('Local Shorts Studio v3.7 starting')
+    message('Local Shorts Studio v3.8 starting')
     if sys.version_info < (3, 11) or sys.version_info >= (3, 13):
         raise RuntimeError('Python 3.11 or 3.12 (64-bit) required. Detected: ' + sys.version)
     restore_settings()
     restore_topic_history()
-    try:  # v3.7: add new settings (trends, fact-check rounds, ...) without changing existing values
+    ask_for_keys_once()
+    try:  # v3.8: add new settings (trends, fact-check rounds, ...) without changing existing values
         subprocess.run([sys.executable, str(ROOT / 'configure.py'), '--add-missing'], cwd=ROOT, timeout=60)
     except Exception as exc:
         message('config upgrade skipped: ' + redact(str(exc)))
-    if not shutil.which('ffmpeg'):
-        appdata = os.getenv('LOCALAPPDATA', '')
-        choices = list((Path(appdata) / 'Microsoft' / 'WinGet' / 'Packages').glob('Gyan.FFmpeg*/*/bin/ffmpeg.exe')) if appdata else []
-        choices.append(Path('C:/ffmpeg/bin/ffmpeg.exe'))
-        ffmpeg = next((p for p in choices if p.is_file()), None)
-        if not ffmpeg:
-            raise RuntimeError('FFmpeg not found. Install with: winget install --id Gyan.FFmpeg -e')
-        os.environ['PATH'] = str(ffmpeg.parent) + os.pathsep + os.environ.get('PATH', '')
+    ensure_ffmpeg()
     venv = ROOT / '.venv'
     py = venv / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
     if not py.is_file():
