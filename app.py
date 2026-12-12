@@ -1,0 +1,184 @@
+"""Local Shorts Studio dashboard: generate on demand, review the queue, approve and upload."""
+import contextlib
+import io
+import json
+from pathlib import Path
+
+import streamlit as st
+
+from studio import pipeline
+from studio.config import OUTPUT, ROOT, load_config
+
+st.set_page_config(page_title="Local Shorts Studio", page_icon="🎬", layout="wide")
+st.title("🎬 Local Shorts Studio")
+st.caption("Shorts v3.8 · one-click Auto video · AI-marked shots & motion · timed explainer graphics · phrase captions")
+
+cfg = load_config()
+tab_make, tab_visual, tab_living, tab_queue, tab_polish, tab_setup = st.tabs([
+    "1 · Prepare story & images", "2 · Visual Director", "3 · Living scenes / Render",
+    "4 · Review & upload", "Cinematic polish", "Setup check"])
+
+with tab_make:
+    ch = cfg["channel"]
+    st.write(f"**Niche:** {ch['niche']}  ·  **Language:** {ch['language']}  ·  **Voice:** {ch['voice']}")
+    st.write("Topics come from `topics.txt` first, then fresh ideas in your niche. Edit `config.toml` to change the channel.")
+    st.caption("One click prepares exactly ONE NEW TOPIC, its script and all images. "
+               "You can paint movement before narration and final rendering. No second topic on failure.")
+    failed = pipeline.incomplete_preparations()
+    if failed:
+        st.warning(f"{len(failed)} incomplete preparation(s) can be resumed without selecting another topic.")
+        retry_id = st.selectbox("Resume an interrupted topic", failed, key="resume_prepared_id")
+        if st.button("↻ Resume this same topic", key="resume_prepare_button"):
+            try:
+                with st.spinner("Reusing existing plan and images where available..."):
+                    retried = pipeline.resume_preparation(cfg, retry_id)
+                st.success(f"Recovered prepared topic: {retried.get('title', retry_id)}. Continue to tab 2.")
+            except Exception as exc:
+                st.error(f"Could not resume this topic: {exc}")
+    col_prep, col_auto = st.columns(2)
+    pressed_prepare = col_prep.button("🎬 Prepare one new history story", use_container_width=True,
+                                      help="Step by step: script and images now; paint motion and render in tab 3.")
+    pressed_auto = col_auto.button("⚡ AUTO: make a complete video", type="primary", use_container_width=True,
+                                   help="Everything automatic: topic, research, script, fact check, images, AI-marked "
+                                        "motion, narration, shots, explainer graphics, captions, sound, QA, "
+                                        "length repair and upload package.")
+    col_auto.caption("Uses only free tiers (Gemini/Groq/Cloudflare). Without a Gemini key the AI marking and "
+                     "overlay director fall back to local detectors and rules; nothing breaks.")
+    if pressed_auto:
+        from studio.config import secret as _secret
+        if not _secret("CLOUDFLARE_API_TOKEN"):
+            st.error("Cloudflare image token is missing. Put your NEW key in .env; then restart the app.")
+            st.stop()
+        if not any(_secret(k) for k in ("GEMINI_API_KEY", "GROQ_API_KEY")):
+            st.error("No script provider is configured. Add a Gemini or Groq key in .env.")
+            st.stop()
+        bar = st.progress(0, text="Starting automatic video")
+        status = st.status("⚡ Auto video running (about 4-10 minutes)", expanded=True)
+
+        def _progress(pct, msg):
+            bar.progress(min(100, max(0, int(pct))), text=msg)
+            status.write(f"**{pct}%** · {msg}")
+
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                done = pipeline.auto_make(cfg, progress=_progress)
+        except Exception as exc:
+            status.update(label="Auto video stopped", state="error")
+            st.error(f"Auto video failed: {exc}. The prepared topic is kept; resume it above or in tab 3.")
+            st.code(buf.getvalue()[-6000:])
+            st.stop()
+        ok = done.get("qa", {}).get("passed")
+        status.update(label="Auto video finished" + (" and passed QA" if ok else " with QA issues"),
+                      state="complete" if ok else "error", expanded=False)
+        c1, c2 = st.columns([1, 1.2])
+        c1.video(done["video"])
+        with c2:
+            st.subheader(done.get("title", ""))
+            for c in done.get("qa", {}).get("checks", []):
+                st.write(("✅ " if c["ok"] else ("❌ " if c["blocking"] else "⚠️ ")) + f"**{c['check']}**: {c['detail']}")
+            a = done.get("auto", {})
+            st.caption(f"AI-marked scenes: {a.get('ai_vision_scenes', 0)} · living-motion scenes: "
+                       f"{a.get('ai_motion_scenes', 0) + a.get('local_motion_scenes', 0)} · explainer overlays: "
+                       f"{done.get('explainer', {}).get('overlays', 0)} · length repaired: {a.get('length_repaired')}")
+            thumb = pipeline.OUTPUT / done["id"] / "upload" / "thumbnail.jpg"
+            if thumb.exists():
+                st.image(str(thumb), caption="Thumbnail frame (upload/thumbnail.jpg)", width=220)
+            st.info("Watch it once, then approve in '4 · Review & upload'.")
+        with st.expander("Full log"):
+            st.code(buf.getvalue()[-12000:])
+    if pressed_prepare:
+        if not __import__("studio.config", fromlist=["secret"]).secret("CLOUDFLARE_API_TOKEN"):
+            st.error("Cloudflare image token is missing. Put your NEW key in .env; then restart the app.")
+            st.stop()
+        if not any(__import__("studio.config", fromlist=["secret"]).secret(k) for k in ("GEMINI_API_KEY", "GROQ_API_KEY")):
+            st.error("No script provider is configured. Add a replacement Gemini or Groq key in .env.")
+            st.stop()
+        buf = io.StringIO()
+        try:
+            with st.spinner("Researching, writing and preparing story images (no final render yet)..."):
+                with contextlib.redirect_stdout(buf):
+                    results = pipeline.prepare_interactive(cfg)
+        except Exception as exc:
+            st.error(f"Generation failed: {exc}")
+            st.code(buf.getvalue()[-6000:])
+            st.stop()
+        st.code(buf.getvalue()[-6000:])
+        for r in results:
+            st.success(f"Story prepared: {r.get('title', r['id'])}")
+            board = pipeline.OUTPUT / r["id"] / "review_storyboard.jpg"
+            if board.exists():
+                st.image(str(board), caption="All scenes prepared. Continue to Visual Director or Living scenes / Render.")
+            st.info("NEXT: Open '3 · Living scenes / Render'. Paint and save any moving areas, "
+                    "or press Skip painting & render. This will finish the SAME topic.")
+
+with tab_visual:
+    from studio.visual_director_ui import render_visual_director_tab
+    render_visual_director_tab(cfg)
+
+with tab_queue:
+    items = list(reversed(pipeline.queue()))
+    if not items:
+        st.info("No topics prepared yet.")
+    for it in items:
+        with st.expander(f"{it['status'].upper()} · {it.get('title', '')} · {it['id']}",
+                         expanded=it["status"] == "ready_for_review"):
+            c1, c2 = st.columns([1, 1.3])
+            folder = OUTPUT / it["id"]
+            with c1:
+                if it.get("status") == "awaiting_motion_review":
+                    st.info("Images ready. Open tab 2 to paint or skip, then render this topic.")
+                v = folder / "final_video.mp4"
+                if v.exists():
+                    st.video(str(v))
+                storyboard = folder / "review_storyboard.jpg"
+                if storyboard.exists():
+                    st.image(str(storyboard), caption="All generated shots — inspect for modern objects, duplicates and fantasy architecture")
+            with c2:
+                st.text_input("Title", it.get("title", ""), key=f"t_{it['id']}", disabled=True)
+                st.text_area("Description", it.get("description", ""), height=180, key=f"d_{it['id']}", disabled=True)
+                for c in it.get("qa", {}).get("checks", []):
+                    st.write(("✅ " if c["ok"] else ("❌ " if c["blocking"] else "⚠️ ")) + f"**{c['check']}**: {c['detail']}")
+                plan_file = folder / "plan.json"
+                if plan_file.exists():
+                    plan = json.loads(plan_file.read_text(encoding="utf-8"))
+                    with st.popover("Script, review and sources"):
+                        for i, s in enumerate(plan.get("scenes", []), 1):
+                            st.write(f"{i}. {s.get('narration')}")
+                        st.json(plan.get("_review", {}))
+                        for s in plan.get("_research", {}).get("sources", []):
+                            st.markdown(f"- [{s.get('title') or s['url']}]({s['url']})")
+                if it["status"] == "failed_qa":
+                    st.error("Mandatory QA failed. Approval is disabled. Review the flagged scenes before regenerating.")
+                if it["status"] == "ready_for_review":
+                    st.caption("Optional before upload: review cuts and dissolves in the Cinematic polish tab. "
+                               "Your original video is backed up before applying any changes.")
+                    b1, b2 = st.columns(2)
+                    label = "✅ Approve & upload (scheduled)" if cfg["youtube"].get("enabled") else "✅ Approve"
+                    if b1.button(label, key=f"a_{it['id']}"):
+                        try:
+                            pipeline.approve(cfg, it["id"])
+                            st.success("Done")
+                        except Exception as e:
+                            st.error(str(e))
+                    if b2.button("🗑️ Reject", key=f"r_{it['id']}"):
+                        it["status"] = "rejected"
+                        pipeline.save_meta(folder, it)
+                        st.rerun()
+                if it.get("youtube_id"):
+                    st.markdown(f"[Open on YouTube](https://youtu.be/{it['youtube_id']}) · public at {it.get('publish_at')}")
+
+with tab_living:
+    from studio.living_ui import render_living_tab
+    render_living_tab(cfg)
+
+with tab_polish:
+    from studio.continuity_ui import render_cinematic_tab
+    render_cinematic_tab(cfg)
+
+with tab_setup:
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        pipeline.check(cfg)
+    st.code(buf.getvalue())
+    st.write("Config file in use:", str(ROOT / ("config.toml" if (ROOT / "config.toml").exists() else "config.example.toml")))

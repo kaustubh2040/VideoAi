@@ -1,0 +1,3 @@
+Put background tracks here that you are allowed to use on YouTube (for example from the free YouTube
+Audio Library in YouTube Studio). One is picked at random per video and ducked under the narration.
+Leave the folder empty for narration only.

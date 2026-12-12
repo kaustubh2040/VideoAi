@@ -1,0 +1,3 @@
+Optional: drop sound files here that you may use on YouTube (YouTube Studio > Audio Library > Sound effects
+is free, or CC0 files). Name them by what they are, e.g. "sword_clash.mp3", "mountain_wind_night.wav",
+"war_drums.mp3", "crowd_battle_shout.mp3". Your files are matched by name before Freesound is searched.

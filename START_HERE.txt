@@ -1,0 +1,69 @@
+v3.7 ONE-CLICK START
+--------------------
+1. Extract this ZIP anywhere (for example Downloads\LocalShortsStudio_v3.7).
+2. (Once, optional) Double-click CHANGE_NICHE.bat (it first imports your old settings) and type 1 for the recommended "rahasya" niche
+   and 40-second videos. Type 2 to keep untold history.
+3. Double-click START_STUDIO.bat. Your API keys, settings and topic history are imported
+   automatically from your earlier v3.x install; new settings are added without changing yours.
+What's new: see RELEASE_v3.7.md. Starter topics: topics_rahasya.txt (copy lines into topics.txt).
+
+v3.6 VISUAL DIRECTOR
+--------------------
+Double-click START_STUDIO.bat. This version keeps one-topic-per-click and supports automatic port selection.
+NEW: Prepare one story -> optional Visual Director -> optional Living Scene masks -> Render -> Review.
+Visual Director uses only checked dates/numbers already in the script plan. If none are safe, the story renders normally.
+Old video editing uses cached assets and protected rollback. Full details in RELEASE_v3.6.md.
+
+v3.5 update: See RELEASE_v3.5.md. Run START_STUDIO.bat; no new setup required if previous local settings exist.
+Local Shorts Studio v3.3 — History Staged Living Motion
+
+1. Extract this ZIP and open the LocalShortsStudio folder.
+2. Double-click START_STUDIO.bat. Keep the terminal running.
+3. The first tab PREPARES one researched script and all images; NO video yet.
+4. Open second tab. Pick an image, select effect, hold the mouse button and PAINT.
+5. Click Save painted region; repeat for other images, or skip painting.
+6. Click Render with saved motion OR Skip painting & render.
+7. Review the complete video and its QA in tab 3.
+
+Your prior .env and config are imported automatically when found on the same PC.
+If port 8501 is busy, the launcher tries another free port.
+If a preparation fails, use Resume this same topic; no replacement topic required.
+This ZIP deliberately excludes previously exposed API secrets.
+Important: if you copy the patch into a working v3.2 installation, do not
+overwrite or delete your existing .env, config.toml, data or output.
+
+LOCAL SHORTS STUDIO v3.1 — HISTORY, ONE-CLICK, SELECTIVE LIVING SCENES
+====================================================================
+
+Windows quick start (Python 3.11/3.12 + FFmpeg must be installed):
+
+1. Extract this ZIP; enter the LocalShortsStudio folder.
+2. Double-click START_STUDIO.bat. Keep the terminal open.
+3. The dashboard opens on the first free port starting at 8501.
+4. Open "Generate 1" and click Generate. EXACTLY ONE new topic/video is
+   attempted per click. A QA failure will not start another topic automatically.
+5. Watch the generated video in Review queue and approve only if correct.
+6. OPTIONAL: Open Living scenes, select an existing video and image, select
+   water/cloud/fire/flag/light/foliage/smoke, paint the moving region, SAVE,
+   preview and optionally Apply. The same video is re-rendered, no new topic.
+7. If the new visual effect looks worse, use "Restore original video".
+
+This PRIVATE build includes your previously provided .env and config.toml.
+DO NOT SHARE THE ZIP OR UPLOAD IT TO GITHUB. Replace exposed API tokens.
+The launcher preserves local settings and imports earlier topic history when found.
+
+The pipeline still needs an internet connection and working free-service quotas
+for NEW scripts, images and narration. Optional painted motion is processed locally.
+No software guarantees 100% YouTube monetization approval or perfect footage.
+
+For detailed changes, see RELEASE_v3.1.md.
+For startup errors, see logs/startup.log and logs/streamlit.log.
+
+NEW IN v3.2: After Generate 1, use the Cinematic polish tab to preview and
+adjust story-aware transitions. Edits reuse audio and images and keep a rollback.
+One click on Generate still creates only one video/topic. Keep the old v3.1
+installation as backup.
+
+v3.4: For automatic motion, prepare one story in tab 1, then open tab 2 and
+click "Auto-mask & Render one video". The pretrained sky/water/person model
+may download once on the first auto run (~95 MB). See RELEASE_v3.4.md.

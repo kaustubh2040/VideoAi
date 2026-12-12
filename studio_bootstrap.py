@@ -1,0 +1,250 @@
+"""Local Shorts Studio Windows-friendly startup, using only the Python standard library.
+
+Selects an unused port, preserves settings across extracted releases, and prints diagnostics.
+"""
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import traceback
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+LOG = ROOT / 'logs'
+LOG.mkdir(exist_ok=True)
+START = LOG / 'startup.log'
+APP_NAME = 'LocalShortsStudio'
+
+
+def message(value):
+    line = f'[{datetime.now():%Y-%m-%d %H:%M:%S}] {value}'
+    print(line, flush=True)
+    with START.open('a', encoding='utf-8') as fp:
+        fp.write(line + '\n')
+
+
+def redact(s):
+    key_file = ROOT / '.env'
+    if key_file.is_file():
+        for line in key_file.read_text(encoding='utf-8-sig', errors='replace').splitlines():
+            if '=' in line and not line.lstrip().startswith('#'):
+                name, value = line.split('=', 1)
+                if name.strip().endswith(('KEY', 'TOKEN')) and value.strip() and len(value.strip()) > 7:
+                    s = s.replace(value.strip(), '[REDACTED]')
+    return s
+
+def command(args, label):
+    message(label)
+    result = subprocess.run(args, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, encoding='utf-8', errors='replace')
+    if result.returncode:
+        (LOG / 'last_command_error.log').write_text(redact(result.stdout[-16000:]), encoding='utf-8')
+        print(redact(result.stdout[-4000:]), flush=True)
+        raise RuntimeError(f'{label} failed (exit {result.returncode}); see logs\\last_command_error.log')
+    message(label + ': OK')
+    return result.stdout
+
+
+def credential_count(path):
+    if not path.is_file():
+        return 0
+    try:
+        values = dict(line.strip().split('=', 1) for line in path.read_text(encoding='utf-8-sig').splitlines()
+                      if '=' in line and not line.lstrip().startswith('#'))
+        return sum(bool(values.get(key, '').strip()) for key in
+                   ('GEMINI_API_KEY', 'GROQ_API_KEY', 'CLOUDFLARE_API_TOKEN'))
+    except (UnicodeError, ValueError, OSError):
+        return 0
+
+
+def settings_store():
+    location = os.environ.get('LOCALAPPDATA')
+    if location:
+        return Path(location) / APP_NAME / 'settings'
+    return Path.home() / '.localshortsstudio' / 'settings'
+
+
+def legacy_projects():
+    """Only inspect predictable, local previous extraction locations (never upload settings)."""
+    downloads = Path.home() / 'Downloads'
+    roots = [ROOT.parent.parent, downloads]
+    found = []
+    for base in roots:
+        if not base.is_dir():
+            continue
+        for pattern in ('LocalShortsStudio_v*/LocalShortsStudio', 'LocalShortsStudio*/LocalShortsStudio',
+                        'LocalShortsStudio_v*', 'LocalShortsStudio'):
+            for p in base.glob(pattern):
+                if p.is_dir() and p.resolve() != ROOT.resolve() and p not in found:
+                    found.append(p)
+    return found
+
+
+def restore_settings():
+    """A local install's real settings always win; never overwrite user changes."""
+    store = settings_store()
+    store.mkdir(parents=True, exist_ok=True)
+    previous = legacy_projects()
+    env = ROOT / '.env'
+    saved_env = store / '.env'
+    if credential_count(env):
+        shutil.copy2(env, saved_env)
+        message('Using credentials already stored in this installation.')
+    elif credential_count(saved_env):
+        shutil.copy2(saved_env, env)
+        message('Restored saved credentials from local Windows user settings.')
+    else:
+        candidates = sorted((p / '.env' for p in previous if credential_count(p / '.env')),
+                            key=lambda p: (credential_count(p), p.stat().st_mtime), reverse=True)
+        if candidates:
+            shutil.copy2(candidates[0], env)
+            shutil.copy2(env, saved_env)
+            message('Imported existing credentials from an older Local Shorts Studio installation.')
+        else:
+            if not env.exists():
+                shutil.copy2(ROOT / '.env.example', env)
+            message('No existing API credentials found. Configure them once in .env.')
+
+    config = ROOT / 'config.toml'
+    default = ROOT / 'config.example.toml'
+    saved_config = store / 'config.toml'
+    local_custom = config.is_file() and config.read_bytes() != default.read_bytes()
+    if local_custom:
+        shutil.copy2(config, saved_config)
+        message('Keeping current custom configuration.')
+    elif saved_config.is_file():
+        shutil.copy2(saved_config, config)
+        message('Restored saved custom configuration.')
+    else:
+        candidates = [p / 'config.toml' for p in previous if (p / 'config.toml').is_file()]
+        candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        if candidates:
+            shutil.copy2(candidates[0], config)
+            shutil.copy2(config, saved_config)
+            message('Imported existing configuration from an older installation.')
+        elif not config.exists():
+            shutil.copy2(default, config)
+            message('Created history configuration from included defaults.')
+
+
+def restore_topic_history():
+    """Carry forward prior topic history so a fresh extraction avoids repeats.
+
+    Never overwrites data in the current installation and never copies old
+    credentials or generated media into another location.
+    """
+    import json
+    local = ROOT / 'data' / 'history.json'
+    if local.is_file():
+        return
+    candidates = []
+    for project in legacy_projects():
+        history = project / 'data' / 'history.json'
+        if history.is_file() and history.stat().st_size < 2_000_000:
+            try:
+                items = json.loads(history.read_text(encoding='utf-8'))
+                if isinstance(items, list) and all(isinstance(x, dict) for x in items):
+                    candidates.append((history.stat().st_mtime, history))
+            except (OSError, UnicodeError, ValueError):
+                pass
+    if candidates:
+        local.parent.mkdir(exist_ok=True)
+        shutil.copy2(max(candidates)[1], local)
+        message('Imported previously used history topics to avoid repeating them.')
+
+
+def port_is_available(port):
+    """Request an exclusive IPv4 bind; do not terminate other processes."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind(('127.0.0.1', port))
+        except OSError:
+            return False
+    return True
+
+
+def start_streamlit(py):
+    attempted = []
+    for port in range(8501, 8531):
+        if not port_is_available(port):
+            message(f'Port {port} is busy; trying the next port.')
+            continue
+        url = f'http://localhost:{port}'
+        message(f'Starting Studio on {url} (keep this terminal open).')
+        cmd = [str(py), '-m', 'streamlit', 'run', 'app.py', '--server.address', '127.0.0.1',
+               '--server.port', str(port), '--server.headless', 'false',
+               '--browser.gatherUsageStats', 'false']
+        # Output remains visible and is also recorded for troubleshooting.
+        startup_output = []
+        with (LOG / 'streamlit.log').open('a', encoding='utf-8') as log:
+            proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
+                                    bufsize=1)
+            try:
+                for line in proc.stdout:
+                    print(redact(line), end='', flush=True)
+                    log.write(redact(line))
+                    log.flush()
+                    if len(startup_output) < 60:
+                        startup_output.append(line)
+                rc = proc.wait()
+            except KeyboardInterrupt:
+                proc.terminate()
+                proc.wait(timeout=10)
+                message('Studio stopped by user.')
+                return 0
+        if rc == 0:
+            return 0
+        recent = ''.join(startup_output).lower()
+        if 'port ' in recent and ('not available' in recent or 'already in use' in recent):
+            attempted.append(port)
+            message(f'Port {port} became unavailable during launch; retrying.')
+            continue
+        raise RuntimeError(f'Streamlit exited with code {rc}. See logs\\streamlit.log')
+    raise RuntimeError('No available Studio port between 8501 and 8530. ' + str(attempted))
+
+
+def main():
+    os.chdir(ROOT)
+    message('Local Shorts Studio v3.7 starting')
+    if sys.version_info < (3, 11) or sys.version_info >= (3, 13):
+        raise RuntimeError('Python 3.11 or 3.12 (64-bit) required. Detected: ' + sys.version)
+    restore_settings()
+    restore_topic_history()
+    try:  # v3.7: add new settings (trends, fact-check rounds, ...) without changing existing values
+        subprocess.run([sys.executable, str(ROOT / 'configure.py'), '--add-missing'], cwd=ROOT, timeout=60)
+    except Exception as exc:
+        message('config upgrade skipped: ' + redact(str(exc)))
+    if not shutil.which('ffmpeg'):
+        appdata = os.getenv('LOCALAPPDATA', '')
+        choices = list((Path(appdata) / 'Microsoft' / 'WinGet' / 'Packages').glob('Gyan.FFmpeg*/*/bin/ffmpeg.exe')) if appdata else []
+        choices.append(Path('C:/ffmpeg/bin/ffmpeg.exe'))
+        ffmpeg = next((p for p in choices if p.is_file()), None)
+        if not ffmpeg:
+            raise RuntimeError('FFmpeg not found. Install with: winget install --id Gyan.FFmpeg -e')
+        os.environ['PATH'] = str(ffmpeg.parent) + os.pathsep + os.environ.get('PATH', '')
+    venv = ROOT / '.venv'
+    py = venv / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+    if not py.is_file():
+        command([sys.executable, '-m', 'venv', str(venv)], 'Creating Python environment')
+    flag = venv / '.lss_v38_dependencies_ready'
+    if not flag.is_file():
+        command([str(py), '-m', 'pip', 'install', '--disable-pip-version-check', '-r', 'requirements.txt'], 'Installing dependencies')
+        flag.write_text('installed', encoding='utf-8')
+    command([str(py), 'studio_startup_check.py'], 'Checking application imports')
+    return start_streamlit(py)
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        message('Stopped by user')
+        sys.exit(0)
+    except Exception as error:
+        message('STARTUP ERROR: ' + redact(str(error)))
+        (LOG / 'startup_traceback.log').write_text(traceback.format_exc(), encoding='utf-8')
+        sys.exit(1)

@@ -1,0 +1,18 @@
+Local Shorts Studio v3.4 -- Offline Regression Report
+Date: 2026-12-10
+
+PASS 43 unit and integration tests (run with python -m unittest discover -s tests -q).
+PASS complete local three-scene FFmpeg test with saved masked water, new title/graphics ASS, and full video/audio stream duration.
+PASS local-model-output simulation: water classification and exclusion of a person within the river.
+PASS non-installed/pretrained-download-error fallback: no fake sky/water masks; no incomplete ONNX file remains.
+PASS manual masks preserved over suggested masks and provenance lowers automatic displacement strength.
+PASS fire mask tested against supplied Nalanda frames. Flame visible in opening/burning-building scenes; conservative filter rejects orange-robed courtyard scene.
+PASS generated Hindi layout test: black panel is absent from new captions.ass and transparent outlined type is placed in an unobstructed region.
+PASS previous one-topic-per-click, painter component, original-video rollback, full-picture-track QA tests.
+
+Not available in this test environment:
+- Live pretrained ONNX model download/inference (network unavailable).
+- Running Streamlit v1.68 on Windows, and confirming the new button renders correctly in that exact browser.
+- Live Gemini/Groq/Cloudflare API generation with user's private credentials.
+- Benchmarking final 55 s 1080x1920 video on user's exact PC (<20 minutes is the goal, not proven).
+- Guarantee of historical truth, user satisfaction, rights clearance, or YouTube monetization.

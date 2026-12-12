@@ -1,0 +1,11 @@
+streamlit>=1.56.0,<2
+edge-tts>=7.2.0
+Pillow>=10.0.0
+requests>=2.32.0
+numpy>=1.26
+opencv-python-headless>=4.9,<5   # OpenCV 5 removed the Haar face detector used for face protection
+onnxruntime>=1.18
+# Optional, only for YouTube upload:
+google-api-python-client>=2.150.0
+google-auth-oauthlib>=1.2.0
+

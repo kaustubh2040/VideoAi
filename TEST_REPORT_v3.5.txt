@@ -1,0 +1,27 @@
+Local Shorts Studio v3.5 — validation on Linux build host (December 10, 2026)
+
+PASS: 49 Python regression/integration tests, including 6 new tests for:
+  • Scene-specific prompt grounding; negated fire doesn't authorize flame motion
+  • Missing plan abstention instead of color-based guessing
+  • Scan all scenes, rank trained water before guessed flame, respect per-class and per-video limits
+  • Learned manual fire examples can veto dissimilar color candidates
+  • Clearing automatic masks retains manual painting
+  • Conservatively detecting a constructed true flame region
+PASS: Python source compilation; original cinematic editing and output QA tests.
+PASS: Real uploaded video probe: 54.20 seconds of picture (30fps, 1080x1920),
+      54.189 seconds audio. Visual review showed multiple near-static portrait/fort
+      compositions and scenes with little safely movable content.
+PASS: User-frame pilot: first portrait frame with fire in background; visual candidate
+      is prompt-grounded, outside the protected face, covering about 1% of the thumbnail.
+PASS: Local fire-mask renderer: ~0.35 seconds to produce 1s at 540x960/15fps;
+      ~2.38 seconds to produce 2s at 1080x1920/30fps on the test host.
+PASS: No new pip package required. Existing FFmpeg, OpenCV, ONNX Runtime used.
+
+UNVERIFIED: Actual pretrained ONNX download/inference (no network to HuggingFace
+in the build container); full Windows UI launch; 55-second production with real
+free-tier APIs on user's machine; subjective quality at every scene; 20 minute
+full-run budget; YouTube monetization approval and third-party asset permissions.
+
+Do not misrepresent this as pixel-perfect class recognition or neural model
+fine-tuning: the neural model remains trained on sky/water/person. Fire and
+foliage are conservative detectors plus local example-based VETO filters.

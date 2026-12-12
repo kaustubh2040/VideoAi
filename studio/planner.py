@@ -1,0 +1,511 @@
+"""Topic selection, fact research, script/shot planning and self-critique."""
+import datetime as dt
+import difflib
+import json
+import random
+import re
+
+from . import llm
+from .config import DATA, ROOT
+
+HISTORY = DATA / "history.json"
+
+
+# ---------------------------------------------------------------- history
+def load_history() -> list[dict]:
+    if HISTORY.exists():
+        return json.loads(HISTORY.read_text(encoding="utf-8"))
+    return []
+
+
+def save_history(items: list[dict]) -> None:
+    HISTORY.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def record(entry: dict) -> None:
+    items = [i for i in load_history() if i.get("id") != entry.get("id")]
+    items.append(entry)
+    save_history(items)
+
+
+def _similar(a: str, b: str) -> bool:
+    norm = lambda s: re.sub(r"\W+", " ", s.lower()).strip()
+    return difflib.SequenceMatcher(None, norm(a), norm(b)).ratio() > 0.72
+
+
+# ---------------------------------------------------------------- topics
+def pick_topic(cfg, log=print) -> dict:
+    hist = load_history()
+    used = [h.get("topic", "") for h in hist] + [h.get("title", "") for h in hist]
+    formats = cfg["channel"].get("formats") or ["untold story"]
+    recent_formats = [h.get("format") for h in hist[-len(formats) + 1:]] if len(formats) > 1 else []
+    fmt = random.choice([f for f in formats if f not in recent_formats] or formats)
+
+    tc = cfg.get("trends", {})
+    hist_today = [h for h in hist if str(h.get("date", "")).startswith(dt.date.today().strftime("%Y%m%d"))]
+    # v2.6: one video a day (the first) may come from today's trends; topics.txt is used for the rest
+    try_trend = tc.get("enabled", True) and len(hist_today) < int(tc.get("trend_videos_per_day", 1))
+
+    topics_file = ROOT / "topics.txt"
+    if topics_file.exists() and not try_trend:
+        for line in topics_file.read_text(encoding="utf-8").splitlines():
+            t = line.strip()
+            if t and not t.startswith("#") and not any(_similar(t, u) for u in used if u):
+                return {"topic": t, "format": fmt, "source": "topics.txt"}
+
+    ch = cfg["channel"]
+    trend_block = ""
+    if try_trend:
+        from . import trends
+        trend_block = trends.prompt_block(cfg, log)
+    system = ("You are a YouTube Shorts topic strategist. You pick specific, surprising, factual topics "
+              "that a viewer can learn something real from in under a minute.")
+    user = f"""Channel niche: {ch['niche']}
+Audience: {ch.get('audience', '')}
+Story format to use: {fmt}
+{trend_block}
+Already covered (do NOT repeat or closely paraphrase): {json.dumps(used[-80:], ensure_ascii=False)}
+Give 8 fresh, specific topic ideas (a person, event, place, object or decision, never generic),
+each verifiable from reputable sources. Put the strongest idea first (most curiosity for an Indian viewer).
+Return JSON: {{"ideas": [{{"topic": "...", "angle": "...", "trend": "trending search it ties to, or empty"}}]}}"""
+    data, _, label = llm.generate(cfg, system, user, log=log, role="check")
+    for idea in data.get("ideas", []) if isinstance(data.get("ideas"), list) else []:
+        if isinstance(idea, str):
+            idea = {"topic": idea}
+        t = idea.get("topic", "").strip()
+        if t and not any(_similar(t, u) for u in used if u):
+            return {"topic": t, "angle": idea.get("angle", ""), "format": fmt, "source": label,
+                    "trend": idea.get("trend", "") if isinstance(idea.get("trend"), str) else ""}
+    if try_trend and topics_file.exists():  # nothing new from ideas: fall back to the list
+        for line in topics_file.read_text(encoding="utf-8").splitlines():
+            t = line.strip()
+            if t and not t.startswith("#") and not any(_similar(t, u) for u in used if u):
+                return {"topic": t, "format": fmt, "source": "topics.txt"}
+    raise RuntimeError("Could not find a new topic; add some to topics.txt")
+
+
+# ---------------------------------------------------------------- research + plan
+RESEARCH_SYS = """You are a meticulous history and science fact-checker. Use search. Collect only facts that
+reputable sources agree on (official institutions, academic work, established publications).
+Mark anything disputed or legendary as such. Never invent quotes, numbers or dates."""
+
+PLAN_SYS = """You are an award-winning YouTube Shorts writer and visual director.
+You write ORIGINAL narration that teaches something real, with a scroll-stopping hook in the first sentence
+(under 12 words) that states a SPECIFIC surprising claim with a name, number or stakes (e.g. 'एक मराठा
+एडमिरल से अंग्रेज़, पुर्तगाली और डच तीनों डरते थे'). BANNED openings: 'क्या आप जानते हैं', 'आज हम',
+'इस वीडियो में', 'दोस्तों', 'In this video', 'Did you know'. A fast story arc with one clear payoff, and a
+last line that is ONE complete, grammatical sentence: either loops back to the hook or asks a specific question
+for comments (e.g. 'आपके हिसाब से असली हीरो कौन था?'). Never end on a half sentence.
+Short spoken sentences. No filler, no clickbait that the video does not deliver, no invented facts.
+Disputed or legendary details (famous dialogues, folk stories, exact numbers from ballads) must be framed as such
+in the narration itself ('कहा जाता है...', 'legend says...'), never stated as hard fact.
+Each scene is ONE short spoken sentence (5-11 words, about 2-3.5 seconds) with one distinct, specific visual,
+so the picture changes often. Scene 1 must have the most striking image of the whole video: a bright,
+high-contrast close-up of a face or a dramatic action moment, never a dark empty landscape.
+Light every image so faces and the subject read clearly on a phone (dramatic but not murky); mix close-ups,
+medium shots and wide shots, and never repeat the same framing twice in a row. Image prompts are in ENGLISH and
+describe subject, action, period-accurate clothing/objects, setting, camera angle and lens, lighting and mood;
+vertical 9:16 composition with the subject in the centre-upper area; never text, letters, logos or watermarks.
+Scene 1 prompt: keep empty sky or background in the top 15% of the frame (the hook title sits there) and the face
+in the middle third. Never show the hero as a statue, idol or garlanded murti, and never more than one scene of
+a book, scroll, letter or map. Match geography exactly (a river is a river, not an ocean with surf) and dress
+every person in clothing, uniforms, ships and weapons of the exact decade and region; no wigs or uniforms from
+another century, no steamships or motor boats before the 1800s. Every scene image must SHOW what its sentence
+says (a number of ships captured = a ship being boarded, not an open book).
+Sound like a documentary: give each scene a delivery that fits the story arc (curious or tense build-up,
+dramatic or reveal at the payoff, somber for deaths), a quiet ambience bed and at most one sound effect
+where it adds drama; ambience should usually stay the same across scenes in the same place.
+Write for the EAR, like a person telling a friend a gripping story: real questions end with "?" and start
+with क्या/क्यों/कैसे/कौन; use "..." before a reveal, "—" for a dramatic beat, a short exclamation where it
+earns it, and commas and full stops where the narrator should breathe. Vary sentence length.
+Shot variety: never two consecutive scenes with the same shot type; the main character appears in at most
+4 scenes and never in the same pose twice; at least half the scenes show the place, the action, crowds,
+objects, maps-like aerial views or details instead of a character portrait.
+The video must feel like live footage, not a slideshow: design image prompts with natural moving elements
+(torch or fire light, smoke, mist, dust in light beams, rain, flowing water, embers) where the story allows,
+and list exactly those in "fx" (fire only if flames are in the picture; flicker for candle/torch-lit faces).
+Add an info_card for 3-5 scenes that introduce a date, place or person, so viewers learn and remember facts.
+Every name, title, date and number in narration AND info cards must come from the research notes; if the
+notes do not give it, leave it out (say 'उस समय' instead of a date you are unsure of).
+For epics, temples and faith topics: clearly separate belief from evidence ('मान्यता है...', 'पुरातत्व
+बताता है...'), stay respectful, and show temples, places, carvings, paintings and devotees instead of photoreal
+faces of deities. Never mock any faith or community.
+Hindi must be natural and grammatical (e.g. 'लाचित का जल-जाल', not 'लाचित की जल जाल').
+Use visual='stock' only for scenes a real modern stock clip shows honestly (landscapes, nature, a fort as it
+stands today, sky, water, a city); otherwise visual='ai'. Return valid JSON only."""
+
+PLAN_SCHEMA = """{
+ "title": "curiosity title under 60 characters, no ALL CAPS, no false promises",
+ "hook": "first sentence",
+ "hook_overlay": "3-6 word on-screen text for the first 3 seconds, in the script language, a bold specific claim, grammatical",
+ "description": "2-3 sentence YouTube description in the script language",
+ "tags": ["8-12 search tags"],
+ "hashtags": ["#shorts", "3-4 more"],
+ "period": "era and place for every image, e.g. 'September 1897, Samana Ridge, North-West Frontier, British India'",
+ "character_sheet": "if a main person appears: fixed English description of face, age, build, hair, clothing, used in every prompt with them; else empty",
+ "scenes": [
+   {"narration": "1-2 spoken sentences in the script language",
+    "visual": "ai or stock",
+    "image_prompt": "detailed English prompt",
+    "stock_query": "2-4 English words for stock search, only when visual is stock",
+    "shot": "extreme close-up | close-up | medium | wide | aerial | detail of an object",
+    "motion": "zoom_in | zoom_out | pan_left | pan_right | pan_up",
+    "has_main_character": true,
+    "delivery": "calm | curious | tense | dramatic | reveal | energetic | somber",
+    "ambience": "2-4 English words for a background sound bed, e.g. 'mountain wind night', or empty",
+    "sfx": "2-3 English words for one sound effect that fits this beat, e.g. 'sword unsheathe', or empty",
+    "fx": ["living-motion effects actually visible in this image, from: fire, embers, smoke, fog, rain, dust, flicker, water, sparks; [] if none"],
+    "info_card": "short on-screen fact label when the scene introduces a date, place, person or number, e.g. '1193 ई. • नालंदा, बिहार'; else empty",
+    "explain": {"type": "date|stat|place|callout|quote|source|legend|keyword|question|versus or empty",
+                "text": "2-6 words copied EXACTLY from this scene's narration to animate on screen (versus: 'left | right')",
+                "sub": "optional label copied from the narration, or ''",
+                "anchor": "the narration word when the graphic appears",
+                "target": "subject|face|none"}}
+ ],
+ "music_mood": "epic | mystery | emotional | tense | inspiring | calm",
+ "pinned_comment": "a genuine question for viewers in the script language, to pin under the video",
+ "claims_to_verify": ["each factual claim in the script"]
+}"""
+
+CRITIC_SYS = """You are a strict YouTube Shorts editor and critic. Score the plan honestly out of 10
+for: hook strength (would a viewer stop scrolling in 1.5 s?), clarity, pacing, originality and real
+value to the viewer, visual variety, and factual risk. Low scores are expected for generic or bland work.
+Treat as problems: legends or famous dialogues stated as plain fact (accuracy_risk at least medium),
+a scene-1 image prompt that is dark, empty or slow, two consecutive scenes with the same framing,
+any scene narration over 12 words, an ending that neither pays off the hook nor invites a comment,
+a generic opening ('क्या आप जानते हैं', 'आज हम'), grammar mistakes in Hindi (check hook, hook_overlay and the last
+line word by word), any name, title, date or number that is NOT in the research notes (accuracy_risk high), and
+image prompts with anachronisms, wrong geography, statues/idols of the hero, or a visual that does not show
+what the sentence says."""
+
+
+def research(cfg, topic: dict, log=print) -> dict:
+    if not cfg["llm"].get("gemini_search_grounding", True):
+        return {"notes": "", "sources": [], "grounded": False}
+    cache = DATA / "cache" / ("research_" + re.sub(r"\W+", "_", topic["topic"])[:60] + ".json")
+    if cache.exists():
+        log("  research loaded from cache")
+        return json.loads(cache.read_text(encoding="utf-8"))
+    user = f"""Topic: {topic['topic']}
+Angle/format: {topic.get('angle', '')} {topic['format']}
+List 10-15 key verified facts (with dates, names, numbers) useful for a 50-second story, then a list of
+disputed/legendary points. Plain text."""
+    try:
+        text, sources, label = llm.generate(cfg, RESEARCH_SYS, user, want_json=False, search=True, log=log)
+        if not isinstance(text, str):
+            text = json.dumps(text, ensure_ascii=False)
+        res = {"notes": text, "sources": sources, "grounded": bool(sources), "provider": label}
+        if sources:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
+        return res
+    except Exception as e:
+        log(f"  ! research step skipped: {e}")
+        return {"notes": "", "sources": [], "grounded": False}
+
+
+def plan(cfg, topic: dict, notes: dict, log=print) -> dict:
+    ch = cfg["channel"]
+    n = int(cfg["images"].get("scenes", 8))
+    words = word_budget(cfg)
+    user = f"""Write a YouTube Short.
+Topic: {topic['topic']}
+Story format: {topic['format']} {('- ' + topic['angle']) if topic.get('angle') else ''}
+Script language: {ch['language']} (natural spoken {ch['language']}, as a popular creator would say it)
+Audience: {ch.get('audience', '')}
+Length: {words} words total across exactly {n} scenes (about {cfg['quality'].get('target_seconds', 40)} seconds spoken). Shorter is better than longer: every extra second costs retention.
+Visual style for every image prompt: {ch.get('visual_style', '')}
+Research notes (use only these facts if present; otherwise only well-established facts):
+{notes.get('notes', '')[:6000] or '(none - stick to widely documented facts and flag uncertainty)'}
+
+Return JSON exactly in this shape:
+{PLAN_SCHEMA}"""
+    data, _, label = llm.generate(cfg, PLAN_SYS, user, log=log)
+    data = normalize_plan(data, int(cfg["images"].get("scenes", 8)))
+    data["_provider"] = label
+    return data
+
+
+def critique(cfg, data: dict, log=print, notes: str = "") -> dict:
+    user = f"""Research notes (the ONLY trusted facts):
+{notes[:4000] or '(none)'}
+
+Plan to review:
+{json.dumps({k: v for k, v in data.items() if not k.startswith('_')}, ensure_ascii=False)[:9000]}
+
+Return JSON: {{"score": 0-10 overall, "hook": 0-10, "clarity": 0-10, "originality": 0-10,
+"visual_variety": 0-10, "accuracy_risk": "low|medium|high", "problems": ["..."],
+"fixes": ["concrete rewrite instructions"]}}"""
+    res, _, _ = llm.generate(cfg, CRITIC_SYS, user, log=log, role="check")
+    for k in ("problems", "fixes"):
+        v = res.get(k, [])
+        res[k] = [v] if isinstance(v, str) else [str(x) for x in v] if isinstance(v, list) else []
+    try:
+        res["score"] = float(res.get("score", 0) or 0)
+    except (TypeError, ValueError):
+        res["score"] = 0.0
+    return res
+
+
+def revise(cfg, data: dict, review: dict, log=print) -> dict:
+    user = f"""Improve this Shorts plan using the editor's notes. Keep the same JSON shape, language and
+scene count. Make the hook sharper and fix every problem.
+Editor notes: {json.dumps(review, ensure_ascii=False)}
+Plan: {json.dumps({k: v for k, v in data.items() if not k.startswith('_')}, ensure_ascii=False)}"""
+    new, _, label = llm.generate(cfg, PLAN_SYS, user, log=log)
+    new = normalize_plan(new, int(cfg["images"].get("scenes", 8)))
+    if len(new.get("scenes", [])) < 3:  # a broken revision must never replace a working plan
+        return data
+    for k, v in data.items():
+        if k.startswith("_"):
+            new.setdefault(k, v)
+    new["_provider"] = label
+    return new
+
+
+def word_budget(cfg) -> str:
+    """Hindi edge-tts speaks about 2.4-2.6 words a second, so 40 s = ~95-105 words."""
+    secs = float(cfg["quality"].get("target_seconds", 40))
+    rate = {"Hindi": 2.5, "Marathi": 2.2, "English": 2.6}.get(cfg["channel"]["language"], 2.5)
+    hi = int(secs * rate)
+    return f"{hi - 15}-{hi}"
+
+
+BANNED_OPENINGS = ["क्या आप जानते", "आज हम", "इस वीडियो", "दोस्तों", "in this video", "did you know"]
+
+
+MOTIONS = ["zoom_in", "pan_up", "zoom_out", "pan_left", "pan_right"]
+SHOTS = ["close-up", "wide", "medium", "detail of an object", "aerial"]
+
+
+def _as_list(v):
+    if v is None:
+        return []
+    if isinstance(v, str):
+        return [x.strip() for x in re.split(r"[,;]", v) if x.strip()]
+    return [str(x) for x in v] if isinstance(v, list) else []
+
+
+def normalize_plan(data, n: int) -> dict:
+    """Coerces whatever a model returned into the shape the pipeline needs, and fixes the scene count."""
+    if not isinstance(data, dict):
+        data = {}
+    for k in ("plan", "video", "short", "result"):  # some models wrap the answer
+        if isinstance(data.get(k), dict) and "scenes" in data[k] and "scenes" not in data:
+            data = {**data[k]}
+    scenes = []
+    for s in data.get("scenes") or []:
+        if isinstance(s, str):
+            s = {"narration": s}
+        if not isinstance(s, dict):
+            continue
+        narr = s.get("narration") or s.get("text") or s.get("line") or ""
+        if not isinstance(narr, str) or not narr.strip():
+            continue
+        s["narration"] = narr.strip()
+        s.setdefault("visual", "ai")
+        if not isinstance(s.get("image_prompt"), str) or len(s.get("image_prompt", "")) < 10:
+            s["image_prompt"] = s.get("visual_description") or s.get("prompt") or s["narration"]
+        s["fx"] = [f.lower() for f in _as_list(s.get("fx"))]
+        for k in ("ambience", "sfx", "info_card", "stock_query", "delivery", "shot", "motion"):
+            if not isinstance(s.get(k), str):
+                s[k] = "" if k != "motion" else "zoom_in"
+        s["has_main_character"] = bool(s.get("has_main_character"))
+        scenes.append(s)
+    # too few scenes (weaker models ignore the count): split multi-sentence scenes into separate beats
+    i = 0
+    while len(scenes) < n and i < len(scenes):
+        parts = [p.strip() for p in re.findall(r"[^.!?।]+[.!?।]*", scenes[i]["narration"]) if p.strip()]
+        if len(parts) >= 2:
+            half = len(parts) // 2
+            a, b = dict(scenes[i]), dict(scenes[i])
+            a["narration"], b["narration"] = " ".join(parts[:half]), " ".join(parts[half:])
+            b["shot"] = SHOTS[(SHOTS.index(a["shot"]) + 1) % len(SHOTS)] if a.get("shot") in SHOTS else "close-up"
+            b["motion"] = MOTIONS[(MOTIONS.index(a["motion"]) + 2) % len(MOTIONS)] if a.get("motion") in MOTIONS \
+                else "zoom_out"
+            b["info_card"] = ""
+            b["image_prompt"] = f"{b['shot']} view, a different angle of: {a['image_prompt']}"
+            scenes[i:i + 1] = [a, b]
+        else:
+            i += 1
+    data["scenes"] = scenes
+    for k in ("tags", "hashtags", "claims_to_verify"):
+        data[k] = _as_list(data.get(k))
+    for k in ("title", "hook", "description", "hook_overlay", "character_sheet", "period", "music_mood",
+              "pinned_comment"):
+        if not isinstance(data.get(k), str):
+            data[k] = "" if not data.get(k) else str(data[k])
+    return data
+
+
+FACT_SYS = """You are a fact-checker for a history/education channel. Use search. For each claim decide:
+supported (reputable sources agree), disputed (sources disagree or it is a legend/folk account),
+or unsupported (no reliable source or wrong). Be strict about numbers, dates, quotations and WHO did what:
+who appointed whom, which king ruled when, who commanded which army, which countries fought which battle.
+A claim with one wrong name or date is unsupported. Check on-screen labels (dates/places) too."""
+
+
+def fact_check(cfg, data: dict, log=print) -> dict:
+    # v2.6: check every spoken line and on-screen text, not only the claims the writer chose to list
+    claims = [s.get("narration", "") for s in data.get("scenes", [])]
+    claims += [s["info_card"] for s in data.get("scenes", []) if s.get("info_card")]
+    claims += [data.get("hook_overlay", "")] + list(data.get("claims_to_verify") or [])
+    claims = [c for c in dict.fromkeys(claims) if c and c.strip()]
+    user = f"""Script language: {cfg['channel']['language']}
+Narration: {json.dumps([s.get('narration') for s in data.get('scenes', [])], ensure_ascii=False)}
+Claims: {json.dumps(claims, ensure_ascii=False)}
+Return JSON only: {{"verdicts": [{{"claim": "...", "status": "supported|disputed|unsupported",
+"framed_as_legend_in_narration": true, "fix": "how to correct or frame it"}}]}}"""
+    try:
+        res, sources, label = llm.generate(cfg, FACT_SYS, user, want_json=True,
+                                           search=cfg["llm"].get("gemini_search_grounding", True), log=log)
+        res["sources"] = sources
+        res["provider"] = label
+        if not sources or not str(label).startswith("gemini"):
+            # a model without web search just "agrees" with itself; that is not a fact check
+            log("  ! fact-check had no web search (Gemini quota?): marked as NOT verified")
+            res["skipped"] = True
+            res["ungrounded"] = True
+        return res
+    except Exception as e:
+        log(f"  ! fact-check skipped: {str(e)[:160]}")
+        return {"verdicts": [], "sources": [], "skipped": True}
+
+
+def fact_problems(fc: dict) -> list[str]:
+    out = []
+    for v in fc.get("verdicts", []) if isinstance(fc.get("verdicts"), list) else []:
+        if not isinstance(v, dict):
+            continue
+        st = (v.get("status") or "").lower()
+        if st == "unsupported" or (st == "disputed" and not v.get("framed_as_legend_in_narration")):
+            out.append(f"FACT: '{v.get('claim')}' is {st}. {v.get('fix', '')}")
+    return out
+
+
+def validate(data: dict, n_expected: int) -> list[str]:
+    issues = []
+    scenes = data.get("scenes") or []
+    if not data.get("title"):
+        issues.append("missing title")
+    if len(data.get("title", "")) > 100:
+        issues.append("title over 100 characters")
+    if not (max(4, n_expected - 3) <= len(scenes) <= n_expected + 3):
+        issues.append(f"scene count {len(scenes)}")
+    total = sum(len(s.get("narration", "").split()) for s in scenes)
+    budget = data.get("_word_cap")
+    if budget and total > budget:
+        issues.append(f"script is {total} words; cut it to under {budget} words (shorter video, better retention)")
+    first = (data.get("hook") or (scenes[0].get("narration", "") if scenes else "")).lower()
+    for b in BANNED_OPENINGS:
+        if b in first or b in (scenes[0].get("narration", "").lower() if scenes else ""):
+            issues.append(f"generic opening '{b}': start with a specific claim with a name, number or stakes")
+            break
+    books = sum(1 for s in scenes if re.search(r"\b(book|manuscript|scroll|letter|map|parchment)\b",
+                                                 s.get("image_prompt", ""), re.I))
+    if books > 1:
+        issues.append(f"{books} scenes show a book/scroll/letter/map; keep one at most and show the action instead")
+    for i, s in enumerate(scenes, 1):
+        if s.get("has_main_character") and re.search(r"\b(statue|idol|murti)\b", s.get("image_prompt", ""), re.I):
+            issues.append(f"scene {i} shows a statue/idol; show the real person or place instead")
+    for i, s in enumerate(scenes, 1):
+        if not s.get("narration", "").strip():
+            issues.append(f"scene {i} has no narration")
+        if s.get("visual") != "stock" and len(s.get("image_prompt", "")) < 25:
+            issues.append(f"scene {i} image prompt too thin")
+    return issues
+
+
+def word_count(data: dict) -> int:
+    return sum(len(s.get("narration", "").split()) for s in data.get("scenes", []))
+
+
+def _numbers(text: str) -> set[str]:
+    return set(re.findall(r"\d[\d,.]*", text))
+
+
+def tighten(cfg, data: dict, max_words: int, log=print) -> dict:
+    """v3.8: cut the script to the word budget without adding facts.
+
+    v3.7 let a 133-word script through (budget 100) and the video ran 54 s. The writer keeps the
+    same scenes and meaning; any new number, or a scene that disappears, rejects the rewrite.
+    """
+    before = word_count(data)
+    if before <= max_words:
+        return data
+    lines = [s.get("narration", "") for s in data.get("scenes", [])]
+    user = f"""This {cfg['channel'].get('language', 'Hindi')} Shorts script has {before} words. Cut it to at most
+{max_words} words in total. Keep exactly {len(lines)} lines in the same order, keep line 1's hook and the
+final line's payoff, keep every name, date and number that remains exactly as written, add NO new
+facts, names, dates or numbers. Remove filler, repetition and weak adjectives; keep it natural spoken
+{cfg['channel'].get('language', 'Hindi')}, grammatical, with the same punctuation style.
+Lines: {json.dumps(lines, ensure_ascii=False)}
+Return JSON: {{"lines": ["..."]}}"""
+    try:
+        res, _, label = llm.generate(cfg, "You are a precise script editor for YouTube Shorts.", user, log=log)
+        new = res.get("lines") if isinstance(res, dict) else None
+    except Exception as exc:
+        log(f"  ! could not tighten script ({str(exc)[:120]})")
+        return data
+    if not isinstance(new, list) or len(new) != len(lines) or not all(isinstance(x, str) and x.strip() for x in new):
+        log("  ! tightened script had a different shape; keeping the original")
+        return data
+    for old, cut in zip(lines, new):
+        if not _numbers(cut) <= _numbers(old):
+            log("  ! tightened script added a number; keeping the original")
+            return data
+    out = json.loads(json.dumps(data, ensure_ascii=False))
+    for s, cut in zip(out["scenes"], new):
+        s["narration"] = cut.strip()
+    after = word_count(out)
+    if after >= before:
+        return data
+    out["_tightened"] = {"from_words": before, "to_words": after, "provider": label}
+    log(f"  script tightened {before} -> {after} words")
+    return out
+
+
+def build_plan(cfg, topic: dict, log=print) -> dict:
+    qc = cfg["quality"]
+    log(f"• Researching: {topic['topic']} ({topic['format']})")
+    notes = research(cfg, topic, log)
+    log("• Writing script and shot plan")
+    data = plan(cfg, topic, notes, log)
+    n = int(cfg["images"].get("scenes", 8))
+    cap = int(word_budget(cfg).split("-")[1]) + 8
+    review = {}
+    for i in range(int(qc.get("max_revisions", 2)) + 1):
+        data["_word_cap"] = cap
+        problems = validate(data, n)
+        review = critique(cfg, data, log, notes.get("notes", ""))
+        score = float(review.get("score", 0) or 0)
+        log(f"  plan score {score}/10, accuracy risk {review.get('accuracy_risk')}, structure issues {problems or 'none'}")
+        if not problems and score >= float(qc.get("min_plan_score", 7.5)) and review.get("accuracy_risk") != "high":
+            break
+        if i < int(qc.get("max_revisions", 2)):
+            log("• Revising plan")
+            review["problems"] = list(review.get("problems", [])) + problems
+            data = revise(cfg, data, review, log)
+    if word_count(data) > cap:
+        data = tighten(cfg, data, cap - 6, log)
+    if cfg["quality"].get("fact_check", True):
+        log("• Fact-checking claims")
+        rounds = int(cfg["quality"].get("fact_check_rounds", 3))
+        for attempt in range(rounds):
+            fc = fact_check(cfg, data, log)
+            probs = fact_problems(fc)
+            log(f"  {len(fc.get('verdicts', []))} claims checked, {len(probs)} need fixing")
+            if not probs or fc.get("skipped") or attempt == rounds - 1:
+                break  # the stored result is always a check of the FINAL script
+            data = revise(cfg, data, {"problems": probs, "fixes": ["Correct or remove each FACT problem, or frame it "
+                                                                   "as legend in the narration itself. If unsure, "
+                                                                   "remove the detail rather than guess."]}, log)
+        data["_fact_check"] = fc
+        known = {x["url"] for x in notes.get("sources", [])}
+        notes.setdefault("sources", []).extend(x for x in fc.get("sources", []) if x["url"] not in known)
+        notes["grounded"] = bool(notes.get("sources"))
+    data["_review"] = review
+    data["_research"] = notes
+    data["_topic"] = topic
+    data["_created"] = dt.datetime.now().isoformat(timespec="seconds")
+    return data

@@ -1,0 +1,35 @@
+LOCAL SHORTS STUDIO v3.6 — TEST REPORT
+======================================
+Source: v3.5 History Scene-Grounded Motion (original ZIP supplied in project)
+Scope: verified visual explanation inserts, no narration/image-service changes
+
+Results:
+1. Python source compilation: PASSED.
+2. Original regression suite + v3.6 tests: 54 / 54 passed.
+3. Fresh v3.6 ZIP extraction: 54 / 54 passed.
+4. v3.6 patch over clean v3.5: 54 / 54 passed.
+5. Full offline staged pipeline: PASSED.
+   Seven mock source images, one story, synthetic narration, visual aids,
+   cinematic FFmpeg assembly, MP4 mastering, full technical QA.
+   Output 30.42s video vs 30.39s audio, 365 frames, 288x512, 12 fps.
+   Audio loudness -14.0 LUFS; no black frames, no missing video track.
+   Duration of staged render on test environment ~6.2 seconds at reduced resolution.
+6. Real sample-frame graphics smoke render: PASSED.
+   Input frames from user-uploaded video; 18.25s picture, 18.20s audio.
+   Rendered at 360x640, 12fps in ~4.7 seconds (not the user's hardware).
+   The illustrative test dates/counts are synthetic fixtures, not inserted into
+   the user's actual historical video or offered as historical evidence.
+7. Test unverified facts: visual aids suppressed, PASSED.
+8. User-disabled visual aid, stale fact text, invalid route data: PASSED.
+9. No TTS/image/research provider added by v3.6: code inspection PASSED.
+10. ZIP CRC integrity, path safety, presence of launcher and blank .env,
+    exclusion of previously disclosed private credentials: PASSED.
+
+Not tested here:
+- Actual Windows Streamlit user interface (Streamlit not available in this Linux environment).
+- Live Gemini/Groq/Cloudflare generation with user credentials.
+- Full 1080x1920, 55-second render on the user's machine under 20 minutes.
+- Real YouTube monetization decisions and full commercial-use licensing of
+  pre-existing TTS, music, imagery and services.
+
+Do NOT label v3.6 error-free or 100% eligible for YouTube monetization.

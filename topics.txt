@@ -1,0 +1,7 @@
+# One topic per line. The pipeline uses these first, then invents new ones in your niche.
+# Lines starting with # are ignored. Used topics are tracked in data/history.json.
+तानाजी मालुसरे और सिंहगड की रात
+Chhatrapati Shivaji Maharaj's escape from Agra
+How Nalanda University was destroyed
+The Battle of Saragarhi: 21 against 10,000
+Rani Lakshmibai's last ride

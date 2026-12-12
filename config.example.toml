@@ -1,0 +1,172 @@
+# Local Shorts Studio configuration.
+# Copy this file to config.toml and edit. API keys go in .env (see .env.example), never here.
+
+[channel]
+# One clear niche makes a channel easier to grow than random topics.
+niche = "Untold stories from Indian history: Maratha, Mughal, ancient and medieval India"
+language = "Hindi"                     # Hindi | Marathi | English
+audience = "Curious viewers aged 16-40 who like history, told with energy and accuracy"
+voice = "hi-IN-MadhurNeural"           # edge-tts voice, e.g. mr-IN-ManoharNeural, en-US-AndrewNeural
+voice_rate = "+6%"                     # base speed; each scene adds its own delivery on top
+voice_pitch = "-2Hz"                   # slightly deeper = documentary narrator
+vary_delivery = true                   # calm / tense / dramatic / reveal pacing per scene
+visual_style = "photorealistic cinematic historical film still, dramatic natural lighting, 35mm lens, rich detail, period-accurate costumes"
+# Story formats are rotated so videos do not all follow one template.
+formats = [
+  "untold story with a twist ending",
+  "myth vs fact",
+  "one decision that changed history",
+  "3 surprising facts",
+  "a day in the life",
+  "what really happened at",
+  "the person history forgot",
+]
+
+[voice]
+engine = "gemini"                      # "gemini" = most human (free tier ~10 requests/day = 1 per video), falls back to edge
+expressive_phrasing = true             # edge: phrase-by-phrase delivery, rising questions, natural pauses
+gemini_tts_model = "gemini-3.8-flash-tts"
+gemini_tts_voice = "Sadaltager"        # knowledgeable male; try Charon (informative), Gacrux (mature), Sulafat (warm, female)
+# gemini_tts_style = "..."             # optional: your own direction for the narrator
+
+[schedule]
+videos_per_day = 2
+# Local times when the uploads go public (YouTube publishAt). Generation runs earlier.
+publish_times = ["12:30", "19:30"]
+timezone_offset = "+05:30"
+
+[llm]
+# Tried in order; the first provider with a key (or a running server) is used, the next on failure.
+order = ["gemini", "groq", "cloudflare"]
+gemini_model = "gemini-flash-latest"   # best writer; free tier only ~20 requests/day, used for research/script/fact-check
+gemini_lite_model = "gemini-flash-lite-latest"  # ~500/day free; used for critique, ideas, image checks and as backup
+gemini_search_grounding = true         # fact research with Google Search sources
+groq_model = "openai/gpt-oss-120b"
+cloudflare_model = "@cf/openai/gpt-oss-120b"
+ollama_model = "qwen3:8b"              # local; smaller models write weaker Hindi/Marathi
+ollama_url = "http://localhost:11434"
+openai_model = "gpt-6.2-astra"         # optional paid fallback (model from your original build)
+
+# Optional: override free-tier limits [per-minute, per-day] if AI Studio shows different numbers for your project
+# limits = { "gemini-flash-latest" = [5, 20], "gemini-flash-lite-latest" = [15, 500] }
+
+[images]
+order = ["cloudflare"]
+cloudflare_model = "@cf/black-forest-labs/flux-2-klein-4b"
+width = 896                            # 896x1600 costs ~210 of 10,000 free neurons per image
+height = 1600
+use_character_reference = true         # feed the first character image back for consistency
+comfyui_url = "http://127.0.0.1:8188"
+comfyui_workflow = "workflows/comfyui_api_workflow.json"
+openai_model = "gpt-image-2.6-flare"   # optional paid fallback
+scenes = 10
+stock_footage = false
+vision_check = true                    # free Gemini check rejects phones/modern objects, text, broken anatomy
+duplicate_threshold = 8                # higher = stricter against look-alike scenes                   # use free Pexels clips for scenes the planner marks as stock
+
+[render]
+width = 1080
+height = 1920
+fps = 30
+crf = 18
+transition_seconds = 0.30
+scene_gap_seconds = 0.12               # breath between scenes (edge-tts silence is trimmed)
+punch_in_after_seconds = 3.6           # longer scenes cut to a tighter crop halfway
+hook_seconds = 3.0
+caption_font = "Nirmala UI"            # Windows font with Devanagari; on Linux use "Noto Sans Devanagari"
+caption_size = 88
+caption_highlight = "&H0000E5FF"       # ASS colour (BGR): yellow
+music_dir = "assets/music"             # licensed tracks; subfolders epic/ mystery/ emotional/ tense/ inspiring/ calm/ are matched to the story mood
+music_volume = 0.22
+target_lufs = -14
+synth_music = true
+
+[quality]
+min_seconds = 25
+max_seconds = 50
+max_speech_speedup = 1.16    # preserve voice; if faster needed, fail QA instead of distorting audio
+min_plan_score = 8.0                   # self-critique score out of 10 before images are spent
+max_revisions = 2
+max_attempts_per_video = 2
+fact_check = true                      # second search-grounded pass that verifies every claim
+target_seconds = 40
+fact_check_rounds = 3
+
+[audio]
+master_voice = true                    # EQ, de-esser and compression for a broadcast narration sound
+opening_hit = true                     # low cinematic hit under the hook (synthesised, licence-free)
+whooshes = true                        # soft whoosh on each transition (synthesised, licence-free)
+ambience = true                        # scene sound beds: assets/sfx/ first, then Freesound CC0
+scene_sfx = true
+ambience_db = -24
+sfx_db = -16
+whoosh_db = -17
+hit_db = -9
+
+[motion]
+engine = "living"                      # "living" = 2.5D depth camera + animated effects; "kenburns" = old zoom/pan
+parallax = true                        # depth model (27 MB, downloads once, CPU) for real camera depth
+parallax_strength = 0.55                # 0.5 subtle ... 1.5 strong
+protect_faces = true                   # suppress warping on detected faces
+protect_edges = true                   # reduce warping on sharp historical objects
+masked_strength = 0.70                 # gentle local motion only inside masks approved in Living scenes
+auto_max_scenes = 5                    # maximum auto-masked scenes per Short; uncertain subjects remain still
+secondary_punch = 1.12                 # gentle second view; 1.4 was excessively cropped
+grain = 3.0                            # film grain, 0 to switch off
+i2v_max_scenes = 0                     # >0: animate this many hero shots with your own ComfyUI image-to-video
+i2v_workflow = "workflows/comfyui_i2v_workflow.json"   # needs a strong GPU; see README
+i2v_timeout_seconds = 900
+
+[performance]
+tts_workers = 4                        # scenes narrated at the same time
+image_workers = 3                      # images generated at the same time
+render_workers = 3                     # scene clips rendered at the same time (NVENC handles 3 fine)
+
+[youtube]
+enabled = false                        # true after running: python -m studio.pipeline auth
+require_manual_approval = true         # keep true: approve each video in the dashboard first
+privacy = "private"                    # uploads are private and scheduled with publishAt
+category_id = "27"                     # Education
+made_for_kids = false
+contains_synthetic_media = true        # realistic AI visuals must be disclosed
+
+
+# v3.2: film editing; script, voice, images and living motion are unchanged.
+[cinematic]
+enabled = true         # local conservative cuts and occasional short dissolves
+
+# v3.6: free, source-gated documentary graphics drawn in the existing ASS render.
+# Script, narration, image generation, masks and YouTube upload remain unchanged.
+[visual_director]
+enabled = true
+max_aids = 3  # modest number of date/timeline/comparison inserts; zero extra model calls
+
+[trends]
+enabled = true
+geo = "IN"
+trend_videos_per_day = 1
+max_items = 20
+
+# v3.8: shot director cuts one picture into wide -> subject close-up -> detail, on word boundaries
+[shots]
+enabled = true
+split_seconds = 3.0           # a picture on screen longer than this gets a meaningful close-up cut
+three_shot_seconds = 5.4      # longer than this: up to three set-ups
+max_zoom = 1.9                # tighter crops would look soft from an 896x1600 source
+
+# v3.8: free Gemini Flash-Lite vision marks subject, faces, text-safe zone and moving parts (1 call/image)
+[intel]
+ai_vision = true
+
+# v3.8: animated, transparent explanations timed to the narration (dates, numbers, places, names, quotes)
+[explainer]
+enabled = true
+max_beats = 8
+ai_director = true            # 1 free call per video when the plan has no "explain" fields; rules otherwise
+
+# v3.8: the AUTO button / `python -m studio.pipeline auto`
+[auto]
+ai_motion_masks = true        # living motion on AI-marked fire/water/clouds/smoke/flags/lamps/leaves
+local_motion_masks = true     # plus the local sky/water detector
+auto_fix_length = true        # too long? tighten the script, re-voice, re-render once
+daily_uses_auto = true        # the scheduler makes videos with the same Auto pipeline
