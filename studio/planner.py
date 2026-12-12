@@ -512,7 +512,8 @@ def build_plan(cfg, topic: dict, log=print) -> dict:
         ads = review.get("ad_safety", "full")
         log(f"  plan score {score}/10, accuracy risk {review.get('accuracy_risk')}, ads {ads}, "
             f"structure issues {problems or 'none'}")
-        if not problems and score >= float(qc.get("min_plan_score", 7.5)) and review.get("accuracy_risk") != "high" \
+        hard = [p for p in problems if not youtube_ready.is_soft(p)]
+        if not hard and score >= float(qc.get("min_plan_score", 7.5)) and review.get("accuracy_risk") != "high" \
                 and ads == "full":
             break
         if i < int(qc.get("max_revisions", 2)):

@@ -55,9 +55,9 @@ IMAGE_CHECK = ("(6) graphic violence that costs YouTube ads: blood, open wounds,
 _GORE_IMAGE = re.compile(
     r"\b(blood|bloody|bloodied|bleeding|gore|gory|corpses?|dead bod(?:y|ies)|severed|decapitat\w*|behead\w*|"
     r"dismember\w*|mutilat\w*|impale\w*|tortur\w*|executions?|executed|hanged|hanging bod(?:y|ies)|guts|"
-    r"entrails|wounds?|wounded|slaughter\w*|massacred?|carnage|skulls? pile)\b", re.I)
+    r"entrails|open wounds?|bloody wounds?|slaughter\w*|massacred?|carnage|skulls? pile)\b", re.I)
 _GORE_SPOKEN_EN = re.compile(
-    r"\b(gore|gory|guts|entrails|dismember\w*|mutilat\w*|decapitat\w*|severed|pools? of blood|"
+    r"\b(gore|gory|guts|entrails|corpses|dismember\w*|mutilat\w*|decapitat\w*|severed|pools? of blood|"
     r"covered in blood|soaked in blood|rivers? of blood)\b", re.I)
 _GORE_SPOKEN_HI = ["खून से लथपथ", "लहूलुहान", "लाशों के ढेर", "लाशों से", "खून की नदि", "टुकड़े-टुकड़े",
                    "टुकड़े टुकड़े", "अंतड़ि", "कटे हुए सिर", "कटे सिर", "रक्तरंजित"]
@@ -75,12 +75,14 @@ def ad_safety_problems(plan: dict) -> list[str]:
     out = []
     for field in ("title", "hook_overlay", "description", "pinned_comment"):
         text = str(plan.get(field) or "")
-        bad = [m.group(0) for m in _GORE_IMAGE.finditer(text)] + _hits_hi(text, _GORE_SPOKEN_HI)
+        # words people read: gore only; a factual 'executed' or 'killed' in a history title is fine
+        bad = [m.group(0) for m in _GORE_SPOKEN_EN.finditer(text)] + _hits_hi(text, _GORE_SPOKEN_HI)
         bad += [m.group(0) for m in _PROFANITY.finditer(text)] + _hits_hi(text, _PROFANITY_HI)
         if bad:
             out.append(f"AD-SAFETY: {field} contains '{bad[0]}' (limits ads); rewrite without it")
     for opt in plan.get("title_options") or []:
-        if isinstance(opt, str) and (_PROFANITY.search(opt) or _hits_hi(opt, _PROFANITY_HI) or _GORE_IMAGE.search(opt)):
+        if isinstance(opt, str) and (_PROFANITY.search(opt) or _hits_hi(opt, _PROFANITY_HI)
+                                     or _GORE_SPOKEN_EN.search(opt) or _hits_hi(opt, _GORE_SPOKEN_HI)):
             out.append(f"AD-SAFETY: title option '{opt[:50]}' uses graphic or profane words")
     for i, s in enumerate(plan.get("scenes") or [], 1):
         if not isinstance(s, dict):
@@ -200,6 +202,15 @@ def loop_or_question_ending(plan: dict) -> bool:
 def clean_title_options(plan: dict) -> list[str]:
     opts = [o.strip() for o in plan.get("title_options") or [] if isinstance(o, str) and o.strip()]
     return list(dict.fromkeys(opts))[:3]
+
+
+SOFT_PREFIXES = ("VALUE:", "TITLES:", "RETENTION:")
+
+
+def is_soft(problem: str) -> bool:
+    """Structure notes go to the writer with a revision, but never cost an extra revision on their own
+    (the free Gemini writer has only ~20 requests a day)."""
+    return str(problem).startswith(SOFT_PREFIXES)
 
 
 def structure_problems(plan: dict) -> list[str]:

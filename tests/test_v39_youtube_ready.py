@@ -236,3 +236,27 @@ class RenderAndPackage(unittest.TestCase):
             self.assertEqual(meta["title_options"], _plan()["title_options"])
         finally:
             shutil.rmtree(d, ignore_errors=True)
+
+
+class QuotaAndFalseAlarms(unittest.TestCase):
+    def test_factual_title_and_bandaged_soldier_pass(self):
+        p = _plan(title="Why Sambhaji Maharaj was executed")
+        p["scenes"][0]["image_prompt"] = "a wounded Maratha soldier with a cloth bandage resting by a fort wall"
+        self.assertEqual(yr.ad_safety_problems(p), [])
+
+    def test_structure_notes_alone_do_not_cost_a_revision(self):
+        from studio import llm, planner
+        calls = {"write": 0}
+
+        def fake(cfg, system, user, want_json=True, search=False, log=print, role="write"):
+            if "critic" in system.lower():
+                return {"score": 9, "accuracy_risk": "low", "ad_safety": "full", "problems": [], "fixes": []}, [], "x"
+            calls["write"] += 1
+            return json.loads(json.dumps(_plan(takeaway=""))), [], "x"
+        orig, orig_hist = llm.generate, planner.load_history
+        llm.generate, planner.load_history = fake, lambda: []
+        try:
+            planner.build_plan(PlannerIntegration._cfg(None), {"topic": "t", "format": "f"}, log=lambda *_: None)
+        finally:
+            llm.generate, planner.load_history = orig, orig_hist
+        self.assertEqual(calls["write"], 1)
