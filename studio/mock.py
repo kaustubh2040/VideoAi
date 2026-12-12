@@ -26,11 +26,13 @@ def llm(system, user, want_json):
                        "has_main_character": i in (2, 3), "delivery": ["curious", "tense", "dramatic", "reveal"][i % 4],
                        "ambience": "wind" if i < 4 else "", "sfx": "sword" if i == 2 else "",
                        "fx": [["dust"], ["fire", "embers"], ["fog"], ["smoke"], [], ["rain"], ["flicker"], ["water"]][i],
-                       "info_card": "402 CE • Delhi" if i == 1 else ""})
+                       "info_card": "402 CE • Delhi" if i == 1 else "",
+                       "evidence": "The Iron Pillar of Delhi dates to about 402 CE" if i == 1 else ""})
     return {"title": "This 1600-year-old pillar refuses to rust", "hook": lines[0],
             "title_options": ["This 1600-year-old pillar refuses to rust", "Why Delhi's iron pillar never rusts",
                               "The forgotten smiths behind a rust-proof pillar"],
-            "takeaway": lines[6], "retention": {"open_loop_scene": 3, "rehook_scene": 5, "loop_ending": False},
+            "takeaway": lines[6], "title_en": "This 1600-year-old pillar refuses to rust",
+            "description_en": "How ancient Indian smiths made iron that does not rust.", "retention": {"open_loop_scene": 3, "rehook_scene": 5, "loop_ending": False},
             "description": "How did ancient Indian smiths make iron that does not rust?",
             "tags": ["history", "india", "science"], "hashtags": ["#history", "#shorts"],
             "character_sheet": "a weathered blacksmith in his 50s", "music_mood": "mystery",

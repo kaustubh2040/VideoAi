@@ -1,5 +1,5 @@
 from studio.config import load_config
-import studio.pipeline, studio.render, studio.motion, studio.living, studio.living_ui, studio.painter_component, studio.continuity, studio.continuity_ui, studio.continuity_preview, streamlit
+import studio.pipeline, studio.render, studio.motion, studio.living, studio.living_ui, studio.painter_component, studio.continuity, studio.continuity_ui, studio.continuity_preview, streamlit, studio.archival, studio.youtube, studio.youtube_ui
 cfg = load_config()
 assert cfg["channel"]["language"] == "Hindi"
 assert cfg["youtube"]["require_manual_approval"] is True

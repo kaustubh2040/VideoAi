@@ -66,7 +66,8 @@ Story format to use: {fmt}
 {trend_block}
 Already covered (do NOT repeat or closely paraphrase): {json.dumps(used[-80:], ensure_ascii=False)}
 Give 8 fresh, specific topic ideas (a person, event, place, object or decision, never generic),
-each verifiable from reputable sources. Put the strongest idea first (most curiosity for an Indian viewer).
+each verifiable from reputable sources. For "a day in the life" pick only people whose day is described by a
+first-hand account (a traveller, courtier or chronicle). Put the strongest idea first (most curiosity for an Indian viewer).
 Return JSON: {{"ideas": [{{"topic": "...", "angle": "...", "trend": "trending search it ties to, or empty"}}]}}"""
     data, _, label = llm.generate(cfg, system, user, log=log, role="check")
     for idea in data.get("ideas", []) if isinstance(data.get("ideas"), list) else []:
@@ -138,6 +139,8 @@ PLAN_SYS += youtube_ready.WRITER_RULES
 PLAN_SCHEMA = """{
  "title": "curiosity title under 60 characters, no ALL CAPS, no false promises",
  "title_options": ["3 different honest titles under 60 characters; the first is the same as title"],
+ "title_en": "honest English version of the title, under 60 characters",
+ "description_en": "one English sentence describing the video",
  "takeaway": "the channel's own one-line insight (why it matters / what people get wrong), spoken word for word in a scene near the end",
  "retention": {"open_loop_scene": "scene number (1-3) where the viewer's question is opened",
                "rehook_scene": "scene number of the mid-video twist", "loop_ending": "true if the last line flows back into the first"},
@@ -150,7 +153,9 @@ PLAN_SCHEMA = """{
  "character_sheet": "if a main person appears: fixed English description of face, age, build, hair, clothing, used in every prompt with them; else empty",
  "scenes": [
    {"narration": "1-2 spoken sentences in the script language",
-    "visual": "ai or stock",
+    "visual": "ai, stock or archival (archival: at most one scene, a real place/artefact/painting that still exists)",
+    "archival_query": "only for visual=archival: 3-6 English words naming the real place/object exactly",
+    "evidence": "the research-note sentence this line is based on, copied word for word; '' for pure scene-setting",
     "image_prompt": "detailed English prompt",
     "stock_query": "2-4 English words for stock search, only when visual is stock",
     "shot": "extreme close-up | close-up | medium | wide | aerial | detail of an object",
@@ -195,7 +200,8 @@ def research(cfg, topic: dict, log=print) -> dict:
     user = f"""Topic: {topic['topic']}
 Angle/format: {topic.get('angle', '')} {topic['format']}
 List 10-15 key verified facts (with dates, names, numbers) useful for a 50-second story, then a list of
-disputed/legendary points. Plain text."""
+disputed/legendary points. Name any eyewitness account, inscription or chronicle behind the key facts (author,
+year), and quote what it actually says for daily habits, amounts and times. Plain text."""
     try:
         text, sources, label = llm.generate(cfg, RESEARCH_SYS, user, want_json=False, search=True, log=log)
         if not isinstance(text, str):
@@ -320,11 +326,22 @@ def normalize_plan(data, n: int) -> dict:
         if not isinstance(s.get("image_prompt"), str) or len(s.get("image_prompt", "")) < 10:
             s["image_prompt"] = s.get("visual_description") or s.get("prompt") or s["narration"]
         s["fx"] = [f.lower() for f in _as_list(s.get("fx"))]
-        for k in ("ambience", "sfx", "info_card", "stock_query", "delivery", "shot", "motion"):
+        for k in ("ambience", "sfx", "info_card", "stock_query", "delivery", "shot", "motion", "evidence",
+                  "archival_query"):
             if not isinstance(s.get(k), str):
                 s[k] = "" if k != "motion" else "zoom_in"
         s["has_main_character"] = bool(s.get("has_main_character"))
+        if s.get("visual") not in ("ai", "stock", "archival"):
+            s["visual"] = "ai"
+        if s["visual"] == "archival" and not s["archival_query"].strip():
+            s["visual"] = "ai"
         scenes.append(s)
+    seen_archival = False  # v4.0: one real photo per video at most
+    for s in scenes:
+        if s.get("visual") == "archival":
+            if seen_archival:
+                s["visual"] = "ai"
+            seen_archival = True
     # too few scenes (weaker models ignore the count): split multi-sentence scenes into separate beats
     i = 0
     while len(scenes) < n and i < len(scenes):
@@ -352,7 +369,7 @@ def normalize_plan(data, n: int) -> dict:
         data["retention"] = {}
     data["takeaway"] = data["takeaway"].strip() if isinstance(data.get("takeaway"), str) else ""
     for k in ("title", "hook", "description", "hook_overlay", "character_sheet", "period", "music_mood",
-              "pinned_comment"):
+              "pinned_comment", "title_en", "description_en"):
         if not isinstance(data.get(k), str):
             data[k] = "" if not data.get(k) else str(data[k])
     return data
@@ -362,7 +379,9 @@ FACT_SYS = """You are a fact-checker for a history/education channel. Use search
 supported (reputable sources agree), disputed (sources disagree or it is a legend/folk account),
 or unsupported (no reliable source or wrong). Be strict about numbers, dates, quotations and WHO did what:
 who appointed whom, which king ruled when, who commanded which army, which countries fought which battle.
-A claim with one wrong name or date is unsupported. Check on-screen labels (dates/places) too."""
+A claim with one wrong name or date is unsupported. Check on-screen labels (dates/places) too.
+A daily habit, clock time, amount or currency that no source states is unsupported, and so is a currency or
+title from another period or region. A folk-tale figure stated as plain history is disputed."""
 
 
 def fact_check(cfg, data: dict, log=print) -> dict:
@@ -403,7 +422,7 @@ def fact_problems(fc: dict) -> list[str]:
     return out
 
 
-def validate(data: dict, n_expected: int, patterns: dict | None = None) -> list[str]:
+def validate(data: dict, n_expected: int, patterns: dict | None = None, notes: str = "") -> list[str]:
     issues = []
     scenes = data.get("scenes") or []
     if not data.get("title"):
@@ -438,6 +457,9 @@ def validate(data: dict, n_expected: int, patterns: dict | None = None) -> list[
     issues += youtube_ready.structure_problems(data)
     if patterns:
         issues += youtube_ready.variety_problems(data, patterns)
+    # v4.0: no invented specifics, folk tales framed, at most one real photo
+    issues += youtube_ready.evidence_problems(data, notes)
+    issues += youtube_ready.folklore_problems(data)
     return issues
 
 
@@ -506,7 +528,7 @@ def build_plan(cfg, topic: dict, log=print) -> dict:
     review = {}
     for i in range(int(qc.get("max_revisions", 2)) + 1):
         data["_word_cap"] = cap
-        problems = validate(data, n, patterns)
+        problems = validate(data, n, patterns, notes.get("notes", "") if notes.get("grounded") else "")
         review = critique(cfg, data, log, notes.get("notes", ""), recent_titles=patterns.get("titles", []))
         score = float(review.get("score", 0) or 0)
         ads = review.get("ad_safety", "full")

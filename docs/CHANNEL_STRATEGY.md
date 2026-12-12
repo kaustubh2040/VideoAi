@@ -41,6 +41,15 @@ mastering chain.
 - AI disclosure: since May 2026 YouTube labels undisclosed realistic AI by itself, so we always disclose. The
   label does not reduce reach or earnings.
 
+### v4.0: proof on screen ("सबूत के साथ" made real)
+- Every number, time and daily habit in a script must come from the research notes; invented details are sent
+  back to the writer. Daily-routine stories say who recorded them ("डोमिंगो पेस के मुताबिक"), and a
+  "स्रोत" tag shows the eyewitness on screen.
+- One **real photo** per video when a free one exists (temple, fort, coin, painting), credited on screen and in
+  the description. Real material is the clearest sign the channel is not mass-produced AI.
+- Uploads go out with an English title localisation, into your series playlist, with the question as the first
+  comment (pin it in the app). Connect the channel in tab 5.
+
 ## 3. Positioning
 - **Niche:** "Untold stories of Indian history" in Hindi. Keep it narrow for the first 100 videos.
 - **Channel promise** (bio and banner): *"इतिहास की वो कहानियाँ जो किताबों में नहीं मिलीं, 60 सेकंड में, सबूत के साथ।"*

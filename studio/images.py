@@ -183,8 +183,11 @@ def image_issues(path: Path, seen_hashes: list[int], dup_threshold: int = 8) -> 
     return issues
 
 
-def generate(cfg, prompt: str, out: Path, ref: Path | None = None, seen_hashes=None, log=print) -> dict:
-    """Generate one image with fallback and retries. Returns metadata."""
+def generate(cfg, prompt: str, out: Path, ref: Path | None = None, seen_hashes=None, log=print,
+             seed: int | None = None) -> dict:
+    """Generate one image with fallback and retries. Returns metadata.
+    v4.0: a fixed `seed` is used for the first try, so the main character keeps one face across scenes
+    (same character sheet + same seed); retries use fresh seeds."""
     seen_hashes = seen_hashes if seen_hashes is not None else []
     w, h = int(cfg["images"].get("width", 896)), int(cfg["images"].get("height", 1600))
     errors = []
@@ -198,9 +201,9 @@ def generate(cfg, prompt: str, out: Path, ref: Path | None = None, seen_hashes=N
         if not fn:
             continue
         for attempt in range(3):
-            seed = random.randint(1, 2**31 - 1)
+            try_seed = seed if (seed and attempt == 0) else random.randint(1, 2**31 - 1)
             try:
-                data = fn(cfg, prompt, w, h, seed, ref)
+                data = fn(cfg, prompt, w, h, try_seed, ref)
                 if data is None:
                     break
                 Image.open(io.BytesIO(data)).convert("RGB").save(out, "PNG")
@@ -208,9 +211,9 @@ def generate(cfg, prompt: str, out: Path, ref: Path | None = None, seen_hashes=N
                 if not issues:
                     issues = vision_issues(cfg, out, prompt)
                 if not issues or all(i.startswith("vision-unverified:") for i in issues):
-                    return {"provider": name, "seed": seed, "issues": issues}
+                    return {"provider": name, "seed": try_seed, "issues": issues}
                 if attempt == 2:
-                    return {"provider": name, "seed": seed, "issues": issues}  # flagged for mandatory review
+                    return {"provider": name, "seed": try_seed, "issues": issues}  # flagged for mandatory review
                 log(f"  ! image rejected ({'; '.join(issues)[:200]}), regenerating")
                 errors.append(f"{name}: {issues}")
                 if any("duplicate" in i for i in issues):

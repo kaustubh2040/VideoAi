@@ -11,12 +11,12 @@ from studio.config import OUTPUT, ROOT, load_config
 
 st.set_page_config(page_title="Local Shorts Studio", page_icon="🎬", layout="wide")
 st.title("🎬 Local Shorts Studio")
-st.caption("Shorts v3.9 · YouTube-ready checks · one-click Auto video · AI-marked shots & motion · timed explainer graphics · phrase captions")
+st.caption("Shorts v4.0 · evidence-checked facts · one real photo per video · one-click YouTube upload · YouTube-ready checks · timed explainer graphics")
 
 cfg = load_config()
-tab_make, tab_visual, tab_living, tab_queue, tab_polish, tab_setup = st.tabs([
+tab_make, tab_visual, tab_living, tab_queue, tab_youtube, tab_polish, tab_setup = st.tabs([
     "1 · Prepare story & images", "2 · Visual Director", "3 · Living scenes / Render",
-    "4 · Review & upload", "Cinematic polish", "Setup check"])
+    "4 · Review & upload", "5 · YouTube channel", "Cinematic polish", "Setup check"])
 
 with tab_make:
     ch = cfg["channel"]
@@ -171,29 +171,64 @@ with tab_queue:
                         st.json(plan.get("_review", {}))
                         for s in plan.get("_research", {}).get("sources", []):
                             st.markdown(f"- [{s.get('title') or s['url']}]({s['url']})")
-                if it["status"] == "failed_qa":
-                    st.error("Mandatory QA failed. Approval is disabled. Review the flagged scenes before regenerating.")
-                if it["status"] == "ready_for_review":
-                    st.caption("Optional before upload: review cuts and dissolves in the Cinematic polish tab. "
-                               "Your original video is backed up before applying any changes.")
+                if it["status"] in ("ready_for_review", "failed_qa"):
+                    from studio import youtube as _yt
+                    yc = _yt.settings(cfg)
+                    failed_qa = it["status"] == "failed_qa"
+                    if failed_qa:
+                        bad = [c for c in it.get("qa", {}).get("checks", []) if not c["ok"] and c["blocking"]]
+                        st.warning("QA found problems (❌ above). Watch the video and fix what matters. "
+                                   "You can still upload it if you are happy with it.")
+                        ok_anyway = st.checkbox(f"I checked the {len(bad)} problem(s) and want to upload anyway",
+                                                key=f"ov_{it['id']}")
+                    else:
+                        ok_anyway = True
+                        st.caption("Optional before upload: review cuts and dissolves in the Cinematic polish tab. "
+                                   "Your original video is backed up before applying any changes.")
+                    modes = list(_yt.MODES)
+                    mode = yc.get("publish_mode", "schedule") if yc.get("publish_mode") in modes else "schedule"
+                    if yc.get("enabled"):
+                        mode = st.selectbox("Upload", modes, index=modes.index(mode), format_func=_yt.MODES.get,
+                                            key=f"m_{it['id']}")
                     b1, b2 = st.columns(2)
-                    label = "✅ Approve & upload (scheduled)" if cfg["youtube"].get("enabled") else "✅ Approve"
-                    if b1.button(label, key=f"a_{it['id']}"):
+                    label = "✅ Approve & upload to YouTube" if yc.get("enabled") else "✅ Approve"
+                    if b1.button(label, key=f"a_{it['id']}", disabled=not ok_anyway, type="primary"):
+                        bar = st.progress(0, text="Uploading...")
                         try:
-                            pipeline.approve(cfg, it["id"])
-                            st.success("Done")
+                            yt_id = pipeline.approve(cfg, it["id"], override_qa=failed_qa and ok_anyway, mode=mode,
+                                                     progress=lambda p: bar.progress(min(p, 100), text=f"Uploading {p}%"))
+                            bar.progress(100, text="Done")
+                            st.success(f"Uploaded: https://youtu.be/{yt_id}" if yt_id else
+                                       "Approved. Connect YouTube in tab 5 to upload from here.")
                         except Exception as e:
                             st.error(str(e))
                     if b2.button("🗑️ Reject", key=f"r_{it['id']}"):
                         it["status"] = "rejected"
                         pipeline.save_meta(folder, it)
                         st.rerun()
+                    if not yc.get("enabled"):
+                        st.caption("YouTube is not connected: open tab 5 · YouTube channel to upload with one click.")
                 if it.get("youtube_id"):
-                    st.markdown(f"[Open on YouTube](https://youtu.be/{it['youtube_id']}) · public at {it.get('publish_at')}")
+                    when = f"public at {it['publish_at']}" if it.get("publish_at") else it.get("publish_mode", "")
+                    st.markdown(f"[Open on YouTube](https://youtu.be/{it['youtube_id']}) · {when}")
+                    if it.get("qa_override"):
+                        st.caption("Uploaded with a QA override.")
+                    if "comment" in (it.get("upload_pending") or []) and st.button(
+                            "💬 Post the question comment now", key=f"pc_{it['id']}",
+                            help="Use this once the video is public. Then pin it in the YouTube app."):
+                        try:
+                            pipeline.post_pending_comment(cfg, it["id"])
+                            st.success("Comment posted. Pin it in the YouTube app (⋮ > Pin).")
+                        except Exception as e:
+                            st.error(str(e)[:300])
 
 with tab_living:
     from studio.living_ui import render_living_tab
     render_living_tab(cfg)
+
+with tab_youtube:
+    from studio.youtube_ui import render_youtube_tab
+    render_youtube_tab(cfg)
 
 with tab_polish:
     from studio.continuity_ui import render_cinematic_tab

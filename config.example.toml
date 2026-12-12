@@ -123,12 +123,22 @@ image_workers = 3                      # images generated at the same time
 render_workers = 3                     # scene clips rendered at the same time (NVENC handles 3 fine)
 
 [youtube]
-enabled = false                        # true after running: python -m studio.pipeline auth
+# v4.0: set this up in the dashboard, tab "5 · YouTube channel" (Connect button + upload settings).
+# The dashboard saves your choices in data/youtube_settings.json, which wins over the lines below.
+enabled = false                        # switched on by the Connect button
 require_manual_approval = true         # keep true: approve each video in the dashboard first
-privacy = "private"                    # uploads are private and scheduled with publishAt
+publish_mode = "schedule"              # schedule (next publish time) | public_now | private
 category_id = "27"                     # Education
 made_for_kids = false
 contains_synthetic_media = true        # realistic AI visuals must be disclosed
+notify_subscribers = true
+playlist_title = ""                    # e.g. "इतिहास के अनसुने किस्से": every upload is added to this playlist
+post_question_comment = true           # posts the video's question as the first comment (pin it in the app)
+english_localization = true            # adds an English title/description for English-language viewers
+
+# v4.0: one real, licensed photo per video (Wikimedia Commons: public domain, CC0 or CC BY only)
+[archival]
+enabled = true
 
 
 # v3.2: film editing; script, voice, images and living motion are unchanged.

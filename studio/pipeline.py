@@ -63,7 +63,20 @@ def _style_prompt(cfg, plan, s):
             "Never include smartphones, chat messages, phone interfaces, screenshots, modern devices, "
             "anachronistic buildings, fantasy fortresses or invented writing. "
             "No text, no letters, no captions, no logos, no watermark, no modern objects. "
-            + youtube_ready.IMAGE_SAFETY)
+            + youtube_ready.IMAGE_SAFETY + " " + youtube_ready.PERIOD_GUARD)
+
+
+def _is_mock(cfg) -> bool:
+    return (cfg.get("llm", {}).get("order") or [""])[0] == "mock"
+
+
+def character_seed(plan: dict) -> int | None:
+    """v4.0: one stable seed per main character, so the same face comes back in every scene."""
+    sheet = str(plan.get("character_sheet") or "").strip()
+    if not sheet:
+        return None
+    import hashlib
+    return int(hashlib.sha1(sheet.encode("utf-8")).hexdigest()[:8], 16) % (2**31 - 1) or 1
 
 
 def audit_scene_duplicates(vis: list[dict], folder: Path, cfg: dict) -> list[dict]:
@@ -147,11 +160,27 @@ def generate_visuals(cfg, folder: Path, plan: dict, scenes_p: list[dict], *, for
         from PIL import Image as _Im
         seen.append(images.average_hash(_Im.open(char_ref)))  # scenes must not copy the portrait
 
+    arch_used: set = set()
+
     def one(ia):
         i, s = ia
         out = folder / "images" / f"scene_{i:02d}.png"
         if not force_images and s.get("visual") == "stock" and cfg["images"].get("stock_footage", True):
             return {"scene": i, "kind": "stock_pending"}
+        # v4.0: one real, licensed photo of the place/object (Wikimedia Commons); AI image if none is free to use
+        side = out.with_suffix(".archival.json")
+        if side.exists() and out.exists():
+            return {"scene": i, "kind": "image", "provider": "wikimedia", "issues": [],
+                    "archival": json.loads(side.read_text(encoding="utf-8"))}
+        if s.get("visual") == "archival" and cfg.get("archival", {}).get("enabled", True) and not _is_mock(cfg):
+            from . import archival
+            w, h = int(cfg["images"].get("width", 896)), int(cfg["images"].get("height", 1600))
+            item = archival.find_image(s.get("archival_query", ""), out, w, h, arch_used, log)
+            if item:
+                info = {k: item[k] for k in ("title", "author", "license", "page", "credit")}
+                side.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+                log(f"  scene {i}: real photo '{item['title'][:60]}' ({item['license']})")
+                return {"scene": i, "kind": "image", "provider": "wikimedia", "issues": [], "archival": info}
         prompt = _style_prompt(cfg, plan, s)
         if s.get("has_main_character") and char_ref is not None:
             prompt = ("Same person as in the reference image, but a completely new scene, pose, action, camera "
@@ -165,7 +194,8 @@ def generate_visuals(cfg, folder: Path, plan: dict, scenes_p: list[dict], *, for
         ref = char_ref if s.get("has_main_character") else None
         with lock:
             hashes = list(seen)
-        meta = images.generate(cfg, prompt, out, ref=ref, seen_hashes=hashes, log=log)
+        meta = images.generate(cfg, prompt, out, ref=ref, seen_hashes=hashes, log=log,
+                               seed=character_seed(plan) if s.get("has_main_character") else None)
         with lock:
             seen.extend(h for h in hashes if h not in seen)
         log(f"  scene {i}: image via {meta['provider']}")
@@ -610,7 +640,8 @@ def _finish(cfg, folder, plan, topic, scenes, scene_meta, credits, audio, t_star
     create_review_storyboard(folder, scenes, scene_meta)
     log("• Quality checks")
     qa = quality.check_video(video, plan, cfg, scene_meta)
-    meta = build_meta(cfg, plan, credits, music, sound_credits)
+    meta = build_meta(cfg, plan, credits, music, sound_credits,
+                      photo_credits=photo_credits(folder))
     from . import continuity
     edit_plan = continuity.load(folder, len(scenes))
     if edit_plan is not None:
@@ -645,7 +676,18 @@ def _finish(cfg, folder, plan, topic, scenes, scene_meta, credits, audio, t_star
     return meta
 
 
-def build_meta(cfg, plan, credits, music, sound_credits=()) -> dict:
+def photo_credits(folder: Path) -> list[dict]:
+    """v4.0: credits of the real photos used in this video (written next to each image when it was fetched)."""
+    out = []
+    for side in sorted((Path(folder) / "images").glob("scene_*.archival.json")):
+        try:
+            out.append(json.loads(side.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def build_meta(cfg, plan, credits, music, sound_credits=(), photo_credits=()) -> dict:
     lines = [plan.get("hook", "").strip(), "", plan.get("description", "").strip(), ""]
     srcs = plan.get("_research", {}).get("sources", [])[:5]
     if srcs:
@@ -658,7 +700,14 @@ def build_meta(cfg, plan, credits, music, sound_credits=()) -> dict:
         lines.append(f"Music: {music.stem}")
     if sound_credits:
         lines.append("Sound effects: " + "; ".join(sound_credits[:6]))
-    lines.append("Visuals are AI-generated illustrations, not archival footage. Research and script are reviewed by the channel.")
+    for pc in photo_credits:  # CC BY asks for title, author, licence and a link
+        lines.append(f"Real photo: {pc.get('credit', '')} {pc.get('page', '')}".strip())
+    if photo_credits:
+        lines.append("Other visuals are AI-generated illustrations, not archival footage. Research and script are "
+                     "reviewed by the channel.")
+    else:
+        lines.append("Visuals are AI-generated illustrations, not archival footage. Research and script are reviewed "
+                     "by the channel.")
     tags = [h if h.startswith("#") else "#" + h for h in plan.get("hashtags", [])]
     tags = ["#shorts"] + [t.replace(" ", "") for t in tags if t.lower() != "#shorts"][:4]
     tags_line = " ".join(tags)
@@ -666,7 +715,11 @@ def build_meta(cfg, plan, credits, music, sound_credits=()) -> dict:
     title = plan.get("title", "").strip()
     if len(title) > 70:
         title = title[:70].rsplit(" ", 1)[0]
-    return {"title": title, "description": "\n".join(lines),
+    out_en = {}
+    if str(plan.get("title_en") or "").strip():  # v4.0: English title for viewers searching in English
+        out_en = {"title_en": str(plan["title_en"]).strip()[:100],
+                  "description_en": str(plan.get("description_en") or "").strip()[:4900]}
+    return {**out_en, "title": title, "description": "\n".join(lines),
             "tags": [t.lstrip("#") for t in plan.get("tags", [])],
             "language_code": LANG_CODES.get(cfg["channel"]["language"], "hi")}
 
@@ -706,28 +759,68 @@ def next_publish_slot(cfg) -> str:
     raise RuntimeError("No free publish slot")
 
 
-def upload_video(cfg, vid) -> str:
+def upload_video(cfg, vid, mode: str | None = None, progress=None) -> str:
+    """v4.0: uploads with the dashboard's YouTube settings (schedule / public now / private), then adds the
+    playlist and the question comment."""
     from . import youtube
     folder, meta = load_meta(vid)
-    slot = next_publish_slot(cfg)
-    yt_id = youtube.upload(folder / "final_video.mp4", meta, cfg, publish_at=slot)
-    meta.update({"status": "uploaded", "youtube_id": yt_id, "publish_at": slot})
+    if meta.get("youtube_id"):
+        raise RuntimeError(f"Already uploaded: https://youtu.be/{meta['youtube_id']}")
+    yc = youtube.settings(cfg)
+    mode = mode or yc.get("publish_mode", "schedule")
+    slot = next_publish_slot(cfg) if mode == "schedule" else None
+    yt_id = youtube.upload(folder / "final_video.mp4", meta, cfg, publish_at=slot, mode=mode, progress=progress)
+    meta.update({"status": "uploaded", "youtube_id": yt_id, "publish_at": slot or "",
+                 "publish_mode": mode, "uploaded_at": dt.datetime.now().isoformat(timespec="seconds")})
+    save_meta(folder, meta)  # saved before the extras, so a failed comment never loses the video id
+    extra = youtube.after_upload(yt_id, meta, cfg, log)
+    meta.update({"youtube_playlist": extra.get("playlist_id"), "comment_id": extra.get("comment_id"),
+                 "upload_pending": extra.get("pending", [])})
     save_meta(folder, meta)
     planner.record({**{k: meta.get(k) for k in ("id", "title")}, "status": "uploaded", "youtube_id": yt_id,
                     "topic": meta.get("title"), "date": vid[:15]})
-    log(f"Uploaded https://youtu.be/{yt_id} (goes public {slot})")
+    when = {"schedule": f"goes public {slot}", "public_now": "public now",
+            "private": "private: publish it in YouTube Studio"}.get(mode, "")
+    log(f"Uploaded https://youtu.be/{yt_id} ({when})")
     return yt_id
 
 
-def approve(cfg, vid):
+def post_pending_comment(cfg, vid) -> str:
+    """For a scheduled video: post the question comment once it is public."""
+    from . import youtube
     folder, meta = load_meta(vid)
-    if meta.get("status") != "ready_for_review" or not meta.get("qa", {}).get("passed"):
-        raise RuntimeError("This video has not passed mandatory QA. Fix flagged scenes and rerender before approval.")
+    if not meta.get("youtube_id") or not meta.get("pinned_comment"):
+        raise RuntimeError("Nothing to post: not uploaded yet or no question comment.")
+    cid = youtube.post_comment(meta["youtube_id"], meta["pinned_comment"])
+    meta["comment_id"] = cid
+    meta["upload_pending"] = [p for p in meta.get("upload_pending", []) if p != "comment"]
+    save_meta(folder, meta)
+    return cid
+
+
+def approve(cfg, vid, override_qa: bool = False, mode: str | None = None, progress=None):
+    """Approve a reviewed video, and upload it when YouTube is connected.
+
+    v4.0: a video that failed QA can still be approved when you confirm you checked the problems
+    (override_qa=True). The override and the problems are kept in meta.json and upload/READINESS.md."""
+    from . import youtube
+    folder, meta = load_meta(vid)
+    status = meta.get("status")
+    passed = bool(meta.get("qa", {}).get("passed"))
+    if status not in ("ready_for_review", "failed_qa"):
+        raise RuntimeError(f"This video is '{status}', not waiting for review.")
+    if not passed and not override_qa:
+        raise RuntimeError("This video did not pass QA. Tick 'I checked the problems' to upload it anyway.")
+    if not passed:
+        meta["qa_override"] = {"at": dt.datetime.now().isoformat(timespec="seconds"),
+                               "problems": [c.get("check", "") + ": " + str(c.get("detail", ""))[:120]
+                                            for c in meta.get("qa", {}).get("checks", [])
+                                            if not c.get("ok") and c.get("blocking")]}
     meta["status"] = "approved"
     save_meta(folder, meta)
-    if cfg["youtube"].get("enabled"):
-        return upload_video(cfg, vid)
-    log("Approved. YouTube upload is disabled in config.toml, so upload it yourself.")
+    if youtube.settings(cfg).get("enabled"):
+        return upload_video(cfg, vid, mode=mode, progress=progress)
+    log("Approved. YouTube is not connected, so upload final_video.mp4 yourself (files in the upload folder).")
 
 
 def queue():
@@ -768,8 +861,10 @@ def _make(cfg, count):
             results.append(meta)
             if meta["status"] == "ready_for_review":
                 made += 1
-                if cfg["youtube"].get("enabled") and not cfg["youtube"].get("require_manual_approval", True):
-                    upload_video(cfg, meta["id"])
+                from . import youtube
+                yc = youtube.settings(cfg)
+                if yc.get("enabled") and not yc.get("require_manual_approval", True):
+                    upload_video(cfg, meta["id"])  # only videos that passed QA are ever uploaded unattended
         except Exception as e:
             log(f"!! Video failed: {str(e)[:600]}")
             if folder is not None:
@@ -1110,8 +1205,10 @@ def check(cfg):
     print("Music tracks:", len(music), "(licensed tracks only)" if music else
           "-> 0: a simple built-in background bed is used. For better sound add 10-15 free tracks from "
           "YouTube Studio > Audio Library into assets\\music\\<mood>\\")
-    print("YouTube upload:", "enabled" if cfg["youtube"].get("enabled") else "disabled",
-          "| authorised:", (ROOT / "data" / "youtube_token.json").exists())
+    from . import youtube
+    print("YouTube upload:", "on" if youtube.settings(cfg).get("enabled") else "off",
+          "| connected:", youtube.TOKEN.exists(), "| client_secret.json:", youtube.CLIENT.exists(),
+          "(set it up in the dashboard tab 'YouTube channel')")
 
 
 def main(argv=None):
@@ -1125,6 +1222,7 @@ def main(argv=None):
     sub.add_parser("list")
     a = sub.add_parser("approve")
     a.add_argument("id")
+    a.add_argument("--override-qa", action="store_true", help="approve even though QA failed (you checked it)")
     u = sub.add_parser("upload")
     u.add_argument("id")
     sub.add_parser("auth")
@@ -1147,7 +1245,7 @@ def main(argv=None):
         for it in queue():
             print(f"{it['id']:55} {it['status']:18} {it.get('title', '')}")
     elif args.cmd == "approve":
-        approve(cfg, args.id)
+        approve(cfg, args.id, override_qa=args.override_qa)
     elif args.cmd == "upload":
         upload_video(cfg, args.id)
     elif args.cmd == "resume":

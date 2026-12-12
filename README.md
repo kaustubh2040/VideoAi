@@ -1,4 +1,4 @@
-# Local Shorts Studio v3.9
+# Local Shorts Studio v4.0
 
 Makes finished, upload-ready YouTube Shorts (Hindi history / mysteries by default) on your own Windows PC,
 using free AI services: research, fact-checked script, images, narration, motion, captions, music and QA.
@@ -17,8 +17,17 @@ That's it. The first start sets everything up by itself (5-10 minutes, needs int
 - opens the dashboard in your browser (`http://localhost:8501`). Keep the black window open while you work.
 
 In the dashboard, press **⚡ AUTO: make a complete video** on tab 1, then watch and approve it in **Review & upload**.
-Each video gets a **YouTube readiness score** (ad safety, facts, retention, originality, disclosure) and three
-title options to pick from. Step-by-step help for your PC: [docs/RUN_ON_YOUR_PC.md](docs/RUN_ON_YOUR_PC.md).
+Each video gets a **YouTube readiness score** (ad safety, facts traced to research, retention, originality,
+disclosure) and three title options to pick from. Step-by-step help for your PC: [docs/RUN_ON_YOUR_PC.md](docs/RUN_ON_YOUR_PC.md).
+
+**Upload with one click:** connect your channel once in tab **5 · YouTube channel**
+([docs/YOUTUBE_SETUP.md](docs/YOUTUBE_SETUP.md)), then **✅ Approve & upload to YouTube** schedules the video at
+your next publish time, adds it to your series playlist and posts its question as the first comment. A video that
+failed QA can still be uploaded after you tick that you checked the problems.
+
+New in v4.0 ([release notes](docs/RELEASE_v4.0.md)): every number, time and habit in the script must come from
+the research notes, the eyewitness is named on screen, one real licensed photo per video (Wikimedia Commons),
+English title localisation, steadier faces and period-correct buildings.
 
 Later starts take a few seconds. Your keys and settings are also saved in your Windows user profile, so a
 newer download of the studio finds them automatically.

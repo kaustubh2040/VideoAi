@@ -43,7 +43,8 @@ DATE_RE = re.compile(rf"(?:(\d{{1,2}})\s+)?(?:({MONTHS})\s*,?\s*)?((?:1[0-9]{{3}
                      rf"(?:\s*(?:ई\.|ईस्वी|AD|CE))?|(\d{{1,2}})\s+({MONTHS})", re.I)
 NUM_RE = re.compile(r"(?<![\d.])(\d{1,3}(?:,\d{2,3})+|\d+(?:\.\d+)?)\s*(\+|%|हज़ार|हजार|लाख|करोड़)?\s+(\S+)")
 QUOTE_RE = re.compile(r"[\"“'‘]([^\"”'’]{6,140})[\"”'’]")
-SOURCE_RE = re.compile(r"((?:\S+\s+){0,2}\S+)\s+(?:के|की)\s+(?:अनुसार|मुताबिक)", re.I)
+SOURCE_RE = re.compile(r"((?:\S+\s+){0,2}\S+)\s+(?:के|की)\s+(?:अनुसार|मुताबिक़|मुताबिक)"
+                       r"|((?:\S+\s+){0,1}\S+)\s+ने\s+(?:लिखा|दर्ज\s+किया|लिखा\s+है)", re.I)
 LEGEND_RE = re.compile(r"(कहा जाता है|मान्यता है|किंवदंती है|लोककथा(?:ओं)? के अनुसार|माना जाता है|legend says|it is said)", re.I)
 TITLE_RE = re.compile(r"((?:रानी|राजा|महाराजा|महाराज|महारानी|सम्राट|सुल्तान|बादशाह|पेशवा|सेनापति|जनरल|कमांडर|कप्तान|"
                       r"गवर्नर|लॉर्ड|सर|बाबा|संत|गुरु|छत्रपति|शहज़ादा|शहजादा|नवाब|वीर|King|Queen|Emperor|Empress|General|"
@@ -154,8 +155,10 @@ def rule_beats(scene: dict, index: int, n_scenes: int, *, card_ok: bool) -> list
             add("stat", f"{num}{(' ' + unit) if unit and unit not in '+%' else unit}", num, sub=noun)
             break
     for m in SOURCE_RE.finditer(text):
-        add("source", m.group(1), m.group(1).split()[0], sub="स्रोत")
-        break
+        who = (m.group(1) or m.group(2) or "").strip(",।.!?")
+        if who:  # v4.0: the eyewitness named on screen ("स्रोत • डोमिंगो पेस")
+            add("source", who, who.split()[0], sub="स्रोत")
+            break
     for m in LEGEND_RE.finditer(text):
         add("legend", m.group(1), m.group(1).split()[0], sub="मान्यता")
         break
@@ -296,7 +299,7 @@ def plan_beats(cfg, plan: dict, folder: Path | None = None, *, card_ok: bool = F
         if cands:
             chosen[str(i)] = cands
     # Budget: spread across the video, strongest kinds first, never scene 1 (hook) unless it is long.
-    rank = {"quote": 0, "date": 1, "stat": 1, "callout": 2, "versus": 2, "place": 3, "source": 3,
+    rank = {"quote": 0, "date": 1, "stat": 1, "source": 1, "callout": 2, "versus": 2, "place": 3,
             "legend": 3, "question": 4, "keyword": 6}
     picks = []
     for k, cands in chosen.items():
@@ -552,6 +555,9 @@ def render_beat(cv: Canvas, beat: dict, a: float, b: float, *, zone: str, avoid:
                 extra=rf"\fs{round(220 * z)}\alpha&H30&" + "".join(
                     rf"\t({k * 600},{k * 600 + 300},\fscx112\fscy112)\t({k * 600 + 300},{k * 600 + 600},\fscx100\fscy100)"
                     for k in range(5)))
+        # v4.0: a dark glass panel behind the phrase, so it stays readable over a crown or a bright sky
+        tw = min(W * 0.9, text_width(txt, 74 * z) + 60 * z)
+        cv.panel(a + .2, b, round(W / 2 - tw / 2), round(y + 160 * z), round(tw), round(100 * z), accent=False, slide=0)
         cv.text(a + .25, b, cx, y + 210 * z, txt, "XKey", an=5, extra=rf"\fs{round(74 * z)}")
         return
     # keyword

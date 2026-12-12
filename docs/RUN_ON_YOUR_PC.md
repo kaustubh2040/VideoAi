@@ -25,9 +25,15 @@
    - open **Readiness checklist** to see what is missing;
    - pick the title the video pays off best;
    - watch the whole video once with sound and check one fact against the listed sources;
-   - press **Approve** (or **Approve & upload** once YouTube upload is set up).
+   - press **Approve** (or **Approve & upload to YouTube** once your channel is connected in tab 5);
+   - if QA failed, the button unlocks after you tick that you checked the problems.
 3. Everything for a manual upload is in `output\<video id>\upload\`: title, description, tags, pinned comment,
    thumbnail frame and `READINESS.md`.
+
+## Upload straight from the studio
+Connect your channel once in tab **5 · YouTube channel** (about 10 minutes, guide:
+[YOUTUBE_SETUP.md](YOUTUBE_SETUP.md)). After that, Approve & upload does everything below for you, except
+pinning the comment, which YouTube only allows in its app.
 
 ## When you upload by hand in YouTube Studio
 - Altered or synthetic content: choose **Yes** (the pictures are realistic AI illustrations).

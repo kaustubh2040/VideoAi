@@ -34,6 +34,21 @@ YOUTUBE-READY RULES (monetisation, retention, originality):
   army. No shock for its own sake, no fake 'real footage' claims.
 - Originality: a distinct storyline and angle for this video; do not reuse the openings or title patterns of
   recent videos listed below.
+- v4.0 EVIDENCE: for every scene write "evidence": the research-note sentence this line is based on, copied word
+  for word from the notes (English is fine), or "" for pure scene-setting with no fact in it. A number, amount,
+  currency, clock time or daily habit ('रोज़ सुबह', 'हर रात', 'नौ बजे') with no note behind it is invented:
+  cut it. Use the currency, units and titles of that period and place (Vijayanagara: वराह/हूण/पगोडा, not टका).
+- v4.0 NAME THE WITNESS: when the notes name an eyewitness, inscription or chronicle (e.g. Domingo Paes, 1520),
+  say it once in the narration ('पुर्तगाली यात्री डोमिंगो पेस के मुताबिक...'): it is our proof and a reason to trust
+  the channel. 'A day in the life' / daily routine / '24 hours' stories are allowed ONLY when such a first-hand
+  account exists, and must follow it; never fill a timetable with guessed hours.
+- v4.0 FOLKLORE: figures known mostly from folk tales (e.g. तेनाली राम) are framed as such in the same sentence
+  ('किस्सों वाले तेनाली राम', 'कहा जाता है').
+- v4.0 REAL PHOTO: if a real place, monument, artefact, inscription or historical painting from the story
+  still exists, mark at most ONE scene visual="archival" with "archival_query": 3-6 English words naming it
+  exactly (e.g. 'Vittala Temple stone chariot Hampi'); the studio fetches a free licensed photo for it.
+- v4.0 "title_en": an honest English version of the title (under 60 characters) and "description_en": one English
+  sentence, for viewers searching in English.
 """
 
 CRITIC_RULES = """
@@ -48,8 +63,17 @@ originality problem."""
 IMAGE_SAFETY = ("No blood, no wounds, no gore, no corpses or dead bodies, no severed body parts, no execution or "
                 "torture; battles show movement, smoke and resolve, never injuries.")
 
+# v4.0: the uploaded test video had a Gothic church window in a Vijayanagara court and Roman-looking helmets
+PERIOD_GUARD = ("Architecture, armour and clothing strictly of that region and century: Indian courts have carved "
+                "stone pillars and mandapas, never Gothic pointed church windows, European cathedrals or Roman/"
+                "medieval-European helmets (only Europeans in the story wear European dress). Natural human eyes, "
+                "hands and faces.")
+
 IMAGE_CHECK = ("(6) graphic violence that costs YouTube ads: blood, open wounds, gore, corpses or dead bodies, "
-               "severed body parts, an execution, hanging or torture.")
+               "severed body parts, an execution, hanging or torture; "
+               "(7) architecture or armour from the wrong region or century (e.g. Gothic church windows or "
+               "European helmets in an Indian court); (8) unnatural eyes (glowing, mismatched or golden irises), "
+               "extra fingers or a melted face.")
 
 # ---------------------------------------------------------------- ad safety
 _GORE_IMAGE = re.compile(
@@ -236,6 +260,100 @@ def structure_problems(plan: dict) -> list[str]:
 
 
 # ---------------------------------------------------------------- readiness report
+# ---------------------------------------------------------------- v4.0 evidence (no invented specifics)
+_NUKTA = "\u093c"
+_DEV_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+_NUM_WORDS = {"हजार", "लाख", "करोड", "करोड़", "अरब", "सौ", "thousand", "lakh", "lakhs", "crore", "crores",
+              "million", "hundred"}
+_TIME_WORDS = {"बजे", "बजकर", "o'clock", "am", "pm"}
+_CURRENCY = {"टका", "टके", "रुपये", "रुपए", "रुपया", "मोहर", "मोहरें", "अशर्फी", "अशर्फियां", "वराह", "पगोडा",
+             "हूण", "हून", "दीनार", "दिरहम", "rupees", "coins", "pagodas", "varahas", "tanka", "dinars"}
+_ROUTINE = ("रोज सुबह", "रोज रात", "रोज शाम", "रोजाना", "हर दिन", "हर सुबह", "हर रात", "हर शाम", "प्रतिदिन",
+            "दिनचर्या", "every day", "every morning", "every night", "daily")
+_ROUTINE_START = ("रोज ",)
+_LEGEND = ("कहा जाता", "कहते हैं", "मान्यता", "किंवदंती", "लोककथा", "किस्स", "कहानियों", "दंतकथा", "legend",
+           "folk", "it is said", "supposedly")
+_SOURCE_NAMED = ("के अनुसार", "के मुताबिक", "ने लिखा", "लिखते हैं", "लिखता है", "लिखा है", "दर्ज", "शिलालेख",
+                 "according to", "wrote", "records", "recorded", "inscription", "chronicle")
+_FOLK_FIGURES = ("तेनाली", "गोनू झा", "शेख चिल्ली", "tenali", "gonu jha", "sheikh chilli")
+
+
+def _norm(text) -> str:
+    """Lower case, no punctuation, no nukta (रोज़ = रोज), Devanagari digits as 0-9."""
+    return _clean(str(text or "").translate(_DEV_DIGITS)).replace(_NUKTA, "")
+
+
+def specifics(text: str) -> list[str]:
+    """Words that make a sentence a checkable fact: numbers, amounts, currency, clock times, daily habits."""
+    t = _norm(text)
+    toks = t.split()
+    found = [w for w in toks if any(ch.isdigit() for ch in w)]
+    found += [w for w in toks if w in {_norm(x).strip() for x in _NUM_WORDS | _TIME_WORDS | _CURRENCY}]
+    padded = f" {t} "
+    found += [r for r in _ROUTINE if f" {_norm(r).strip()} " in padded]
+    found += [r.strip() for r in _ROUTINE_START if padded.startswith(" " + r) or f" {r}" in padded]
+    return list(dict.fromkeys(found))
+
+
+def _has(text: str, markers) -> bool:
+    t = f" {_norm(text)} "
+    return any(_norm(m).strip() in t for m in markers)
+
+
+def _numbers(text: str) -> set[str]:
+    raw = str(text or "").translate(_DEV_DIGITS)
+    return {n.replace(",", "") for n in re.findall(r"\d[\d,]{2,}", raw)}
+
+
+def evidence_problems(plan: dict, notes: str) -> list[str]:
+    """Every specific (number, amount, currency, clock time, daily habit) must trace to the research notes.
+    Runs only when there are real research notes; with none, the fact-check stage has the last word."""
+    notes = str(notes or "")
+    if len(notes) < 300:
+        return []
+    note_words = set(_norm(notes).split())
+    note_nums = _numbers(notes)
+    out = []
+    scenes = [s for s in plan.get("scenes") or [] if isinstance(s, dict)]
+    for i, s in enumerate(scenes, 1):
+        narr = str(s.get("narration") or "")
+        shown = narr + " " + str(s.get("info_card") or "")
+        for n in sorted(_numbers(shown) - note_nums):
+            out.append(f"EVIDENCE: scene {i} uses the number {n}, which is not in the research notes; "
+                       "use the notes' figure or remove it")
+        if _has(narr, _LEGEND):
+            continue
+        sp = specifics(shown)
+        if not sp:
+            continue
+        ev = [w for w in _norm(s.get("evidence")).split() if len(w) > 2]
+        if len(ev) < 3 or sum(w in note_words for w in ev) / len(ev) < 0.6:
+            out.append(f"EVIDENCE: scene {i} says '{narr[:70]}' ({', '.join(sp[:3])}) but no research note backs "
+                       "it; keep only a number, amount, time or habit the notes give (copy that note into "
+                       "'evidence'), otherwise cut the detail")
+    all_text = " ".join(str(s.get("narration") or "") for s in scenes)
+    if any(any(r in specifics(str(s.get("narration") or "")) for r in _ROUTINE + ("रोज",)) for s in scenes) \
+            and not _has(all_text, _SOURCE_NAMED):
+        out.append("EVIDENCE: the script describes a daily routine but never says who recorded it; name the "
+                   "eyewitness or chronicle from the notes ('... के मुताबिक') or drop the routine")
+    return out
+
+
+def folklore_problems(plan: dict) -> list[str]:
+    out = []
+    for i, s in enumerate(plan.get("scenes") or [], 1):
+        narr = str((s or {}).get("narration") or "") if isinstance(s, dict) else ""
+        if _has(narr, _FOLK_FIGURES) and not _has(narr, _LEGEND):
+            out.append(f"LEGEND: scene {i} presents a folk-tale figure as plain history; frame it "
+                       "('किस्सों वाले ...', 'कहा जाता है') in the same sentence")
+    return out
+
+
+def source_named(plan: dict) -> bool:
+    return _has(" ".join(str(s.get("narration") or "") for s in plan.get("scenes") or [] if isinstance(s, dict)),
+                _SOURCE_NAMED)
+
+
 def readiness(plan: dict, meta: dict, cfg: dict) -> dict:
     """Score out of 100 and a checklist. Never raises on old or partial plans."""
     plan, meta = plan or {}, meta or {}
@@ -254,9 +372,16 @@ def readiness(plan: dict, meta: dict, cfg: dict) -> dict:
     if fc and fc.get("verdicts") and not fc.get("skipped"):
         from .planner import fact_problems
         probs = fact_problems(fc)
-        add("Facts verified with sources", not probs, "all claims supported" if not probs else probs[0][:120], 15)
+        add("Facts verified with sources", not probs, "all claims supported" if not probs else probs[0][:120], 10)
     else:
-        add("Facts verified with sources", False, "fact check skipped: check facts by hand", 15)
+        add("Facts verified with sources", False, "fact check skipped: check facts by hand", 10)
+    notes = (plan.get("_research") or {}).get("notes", "") if isinstance(plan.get("_research"), dict) else ""
+    ev = evidence_problems(plan, notes) + folklore_problems(plan)
+    if len(str(notes)) >= 300:
+        add("Every number, time and habit traced to research", not ev,
+            ev[0][:140] if ev else ("eyewitness named on screen" if source_named(plan) else "all traced"), 10)
+    else:
+        add("Every number, time and habit traced to research", False, "no research notes: check by hand", 10)
 
     add("Hook text on screen in the first second", bool(str(plan.get("hook_overlay") or "").strip()),
         plan.get("hook_overlay") or "no hook overlay", 5)
@@ -273,7 +398,7 @@ def readiness(plan: dict, meta: dict, cfg: dict) -> dict:
     variety = plan.get("_variety")
     add("Different from recent videos", isinstance(variety, list) and not variety,
         (variety[0] if variety else "differs from the last 15 videos") if isinstance(variety, list)
-        else "not checked (older plan)", 10)
+        else "not checked (older plan)", 5)
 
     title = str(meta.get("title") or plan.get("title") or "")
     caps = bool(re.search(r"[A-Za-z]", title)) and title == title.upper()
