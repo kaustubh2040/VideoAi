@@ -1,0 +1,306 @@
+"""v3.9 YouTube-ready layer.
+
+Rules from YouTube's own pages (see docs/YOUTUBE_READINESS_RESEARCH.md), turned into prompt text for the
+writer and editor plus cheap, deterministic checks. Nothing here calls a model, so it costs no free quota.
+
+- ad_safety_problems: gore, graphic death and profanity that cost ads (advertiser-friendly guidelines)
+- channel_patterns / variety_problems / avoid_block: the channel must not look like one repeated template
+  ("inauthentic content" is judged on the channel as a whole)
+- structure_problems: retention beats and the channel's own takeaway (value and commentary)
+- readiness / write_report: one score and checklist per video before upload
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from pathlib import Path
+
+# ---------------------------------------------------------------- prompt text
+WRITER_RULES = """
+YOUTUBE-READY RULES (monetisation, retention, originality):
+- Retention beats: scene 1 states the specific surprising claim; by scene 2-3 open a question the viewer needs
+  answered (the open loop); around the middle add a twist or a second hook ('पर असली कहानी यहाँ से शुरू होती है');
+  pay off the hook near the end; the last line either flows back into the first line (so a replay feels seamless)
+  or asks one specific question for comments.
+- Value: write "takeaway", the channel's own one-line insight (why this still matters, or what most people get
+  wrong), and SPEAK it word for word as one scene's narration near the end. This is our commentary, not a list
+  of facts read over pictures.
+- Titles: give "title_options", three different honest titles under 60 characters (a question, a bold specific
+  claim, a name + stakes). Each must be fully paid off by the video. No ALL CAPS, no emoji spam, no profanity,
+  no 'SHOCKING'/'you won't believe'.
+- Advertiser-friendly: show war as strategy, movement, faces of resolve and aftermath without gore. Never describe
+  or show blood, wounds, corpses, severed body parts, executions or torture; say 'वह शहीद हुए' / 'he was killed'
+  plainly and move on. Never blame a religion, caste or community for what a ruler or army did; name the ruler or
+  army. No shock for its own sake, no fake 'real footage' claims.
+- Originality: a distinct storyline and angle for this video; do not reuse the openings or title patterns of
+  recent videos listed below.
+"""
+
+CRITIC_RULES = """
+Also score, out of 10: "retention" (open loop by scene 3, mid-video twist, payoff, loop or question ending) and
+"value" (does the viewer learn something specific, and is the channel's own takeaway insightful, not generic).
+Rate "ad_safety" for YouTube ads: "full" (non-graphic, respectful), "limited" (graphic description of injury or
+death, shock focus, mild profanity, a community blamed) or "none" (gore, executions or torture shown, strong
+profanity). Anything but "full" is a problem: name the exact line and how to rewrite it.
+Compare with the channel's recent titles: if this video's title or opening reads like one of them, treat it as an
+originality problem."""
+
+IMAGE_SAFETY = ("No blood, no wounds, no gore, no corpses or dead bodies, no severed body parts, no execution or "
+                "torture; battles show movement, smoke and resolve, never injuries.")
+
+IMAGE_CHECK = ("(6) graphic violence that costs YouTube ads: blood, open wounds, gore, corpses or dead bodies, "
+               "severed body parts, an execution, hanging or torture.")
+
+# ---------------------------------------------------------------- ad safety
+_GORE_IMAGE = re.compile(
+    r"\b(blood|bloody|bloodied|bleeding|gore|gory|corpses?|dead bod(?:y|ies)|severed|decapitat\w*|behead\w*|"
+    r"dismember\w*|mutilat\w*|impale\w*|tortur\w*|executions?|executed|hanged|hanging bod(?:y|ies)|guts|"
+    r"entrails|wounds?|wounded|slaughter\w*|massacred?|carnage|skulls? pile)\b", re.I)
+_GORE_SPOKEN_EN = re.compile(
+    r"\b(gore|gory|guts|entrails|dismember\w*|mutilat\w*|decapitat\w*|severed|pools? of blood|"
+    r"covered in blood|soaked in blood|rivers? of blood)\b", re.I)
+_GORE_SPOKEN_HI = ["खून से लथपथ", "लहूलुहान", "लाशों के ढेर", "लाशों से", "खून की नदि", "टुकड़े-टुकड़े",
+                   "टुकड़े टुकड़े", "अंतड़ि", "कटे हुए सिर", "कटे सिर", "रक्तरंजित"]
+_PROFANITY = re.compile(r"\b(fuck\w*|shit\w*|bitch\w*|bastard\w*|motherf\w*|chutiya\w*|madarchod\w*|"
+                        r"behenchod\w*|bhosd\w*)\b", re.I)
+_PROFANITY_HI = ["चूतिया", "मादरचोद", "बहनचोद", "भोसड़", "गांडू", "हरामज़ादे", "हरामजादे"]
+
+
+def _hits_hi(text: str, words: list[str]) -> list[str]:
+    return [w for w in words if w in (text or "")]
+
+
+def ad_safety_problems(plan: dict) -> list[str]:
+    """Clear words that limit or remove ads. A factual 'he was killed' passes; gore does not."""
+    out = []
+    for field in ("title", "hook_overlay", "description", "pinned_comment"):
+        text = str(plan.get(field) or "")
+        bad = [m.group(0) for m in _GORE_IMAGE.finditer(text)] + _hits_hi(text, _GORE_SPOKEN_HI)
+        bad += [m.group(0) for m in _PROFANITY.finditer(text)] + _hits_hi(text, _PROFANITY_HI)
+        if bad:
+            out.append(f"AD-SAFETY: {field} contains '{bad[0]}' (limits ads); rewrite without it")
+    for opt in plan.get("title_options") or []:
+        if isinstance(opt, str) and (_PROFANITY.search(opt) or _hits_hi(opt, _PROFANITY_HI) or _GORE_IMAGE.search(opt)):
+            out.append(f"AD-SAFETY: title option '{opt[:50]}' uses graphic or profane words")
+    for i, s in enumerate(plan.get("scenes") or [], 1):
+        if not isinstance(s, dict):
+            continue
+        m = _GORE_IMAGE.search(str(s.get("image_prompt") or ""))
+        if m:
+            out.append(f"AD-SAFETY: scene {i} image shows '{m.group(0)}'; show the moment without gore "
+                       "(smoke, movement, faces, aftermath from a distance)")
+        narr = str(s.get("narration") or "")
+        bad = [x.group(0) for x in _GORE_SPOKEN_EN.finditer(narr)] + _hits_hi(narr, _GORE_SPOKEN_HI)
+        bad += [x.group(0) for x in _PROFANITY.finditer(narr)] + _hits_hi(narr, _PROFANITY_HI)
+        if bad:
+            out.append(f"AD-SAFETY: scene {i} narration says '{bad[0]}'; state what happened plainly, without gore")
+        card = str(s.get("info_card") or "")
+        if _PROFANITY.search(card) or _hits_hi(card, _PROFANITY_HI):
+            out.append(f"AD-SAFETY: scene {i} on-screen card uses profanity")
+    return out
+
+
+# ---------------------------------------------------------------- channel variety
+def _clean(text) -> str:
+    """Punctuation and symbols to spaces. Keeps Devanagari vowel signs, which regex \\w would drop."""
+    return "".join(" " if unicodedata.category(ch)[0] in "PS" else ch for ch in str(text or "")).lower()
+
+
+def _opening(text: str, n: int = 3) -> str:
+    words = _clean(text).split()
+    return " ".join(words[:n]) if len(words) >= n else ""
+
+
+def _title_shape(title: str) -> str:
+    t = str(title or "").strip()
+    if not t:
+        return ""
+    first = _opening(t, 1)
+    return "|".join([
+        "num" if re.match(r"^\s*[\d०-९]", t) else "word",
+        "q" if "?" in t else "s",
+        "colon" if ":" in t else "",
+        first,
+    ])
+
+
+def channel_patterns(history: list[dict], n: int = 15) -> dict:
+    recent = [h for h in (history or []) if isinstance(h, dict)][-n:]
+    return {
+        "openings": [o for o in (_opening(h.get("hook", "")) for h in recent) if o],
+        "titles": [str(h.get("title")) for h in recent if h.get("title")],
+        "title_shapes": [s for s in (_title_shape(h.get("title", "")) for h in recent) if s],
+        "first_shots": [str(h.get("first_shot") or "") for h in recent],
+        "moods": [str(h.get("music_mood") or "") for h in recent],
+    }
+
+
+def variety_problems(plan: dict, patterns: dict) -> list[str]:
+    out = []
+    scenes = plan.get("scenes") or [{}]
+    opening = _opening(plan.get("hook") or scenes[0].get("narration", ""))
+    if opening and opening in patterns.get("openings", []):
+        out.append(f"ORIGINALITY: the opening '{opening}' repeats a recent video; open with a different structure")
+    shape = _title_shape(plan.get("title", ""))
+    last5 = patterns.get("title_shapes", [])[-5:]
+    if shape and last5.count(shape) >= 3:
+        out.append("ORIGINALITY: the title follows the same pattern as most of the last 5 videos; use another shape")
+    first_shot = str(scenes[0].get("shot") or "") if scenes else ""
+    last3 = patterns.get("first_shots", [])[-3:]
+    if first_shot and len(last3) == 3 and all(s == first_shot for s in last3):
+        out.append(f"ORIGINALITY: the first shot is a {first_shot} again, like the last 3 videos; open on another framing")
+    mood = str(plan.get("music_mood") or "")
+    moods = patterns.get("moods", [])[-3:]
+    if mood and len(moods) == 3 and all(m == mood for m in moods):
+        out.append(f"ORIGINALITY: music mood '{mood}' was used for the last 3 videos; pick the next best mood")
+    return out
+
+
+def avoid_block(patterns: dict) -> str:
+    if not any(patterns.get(k) for k in ("openings", "titles")):
+        return ""
+    lines = ["Recent videos on this channel (make this one clearly different; never reuse these openings or title shapes):"]
+    if patterns.get("titles"):
+        lines.append("- titles: " + " / ".join(patterns["titles"][-8:]))
+    if patterns.get("openings"):
+        lines.append("- openings: " + " / ".join(dict.fromkeys(patterns["openings"][-8:])))
+    shots = [s for s in patterns.get("first_shots", [])[-5:] if s]
+    if shots:
+        lines.append("- first shots: " + ", ".join(shots))
+    moods = [m for m in patterns.get("moods", [])[-5:] if m]
+    if moods:
+        lines.append("- music moods: " + ", ".join(moods))
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- structure and value
+def _words(text: str) -> list[str]:
+    return _clean(text).split()
+
+
+def takeaway_spoken(plan: dict) -> bool:
+    tw = _words(plan.get("takeaway"))
+    if len(tw) < 3:
+        return False
+    want = set(tw)
+    for s in plan.get("scenes") or []:
+        have = set(_words(s.get("narration", "")))
+        if len(want & have) / len(want) >= 0.7:
+            return True
+    return False
+
+
+def loop_or_question_ending(plan: dict) -> bool:
+    scenes = plan.get("scenes") or []
+    last = str(scenes[-1].get("narration", "")).strip() if scenes else ""
+    ret = plan.get("retention") if isinstance(plan.get("retention"), dict) else {}
+    return last.endswith("?") or bool(ret.get("loop_ending"))
+
+
+def clean_title_options(plan: dict) -> list[str]:
+    opts = [o.strip() for o in plan.get("title_options") or [] if isinstance(o, str) and o.strip()]
+    return list(dict.fromkeys(opts))[:3]
+
+
+def structure_problems(plan: dict) -> list[str]:
+    out = []
+    if not str(plan.get("takeaway") or "").strip():
+        out.append("VALUE: add a 'takeaway' (the channel's own one-line insight) and speak it in a scene near the end")
+    elif not takeaway_spoken(plan):
+        out.append("VALUE: the takeaway is not spoken in any scene; use it word for word as one scene's narration")
+    opts = clean_title_options(plan)
+    if len(opts) < 3:
+        out.append("TITLES: give 3 different honest title options under 60 characters")
+    elif any(len(o) > 70 for o in opts):
+        out.append("TITLES: keep every title option under 60 characters")
+    if not loop_or_question_ending(plan):
+        out.append("RETENTION: the last line must loop back to the hook or ask one specific question")
+    ret = plan.get("retention") if isinstance(plan.get("retention"), dict) else {}
+    try:
+        if ret.get("open_loop_scene") and int(ret["open_loop_scene"]) > 3:
+            out.append("RETENTION: open the viewer's question by scene 3 at the latest")
+    except (TypeError, ValueError):
+        pass
+    return out
+
+
+# ---------------------------------------------------------------- readiness report
+def readiness(plan: dict, meta: dict, cfg: dict) -> dict:
+    """Score out of 100 and a checklist. Never raises on old or partial plans."""
+    plan, meta = plan or {}, meta or {}
+    checks = []
+
+    def add(name, ok, detail, weight):
+        checks.append({"check": name, "ok": bool(ok), "detail": detail, "weight": weight})
+
+    review = plan.get("_review") if isinstance(plan.get("_review"), dict) else {}
+    safety = ad_safety_problems(plan)
+    critic = str(review.get("ad_safety") or "not rated")
+    add("Ad-friendly (no gore, profanity or blame)", not safety and critic in ("full", "not rated"),
+        safety[0] if safety else f"editor rating: {critic}", 25)
+
+    fc = plan.get("_fact_check") if isinstance(plan.get("_fact_check"), dict) else {}
+    if fc and fc.get("verdicts") and not fc.get("skipped"):
+        from .planner import fact_problems
+        probs = fact_problems(fc)
+        add("Facts verified with sources", not probs, "all claims supported" if not probs else probs[0][:120], 15)
+    else:
+        add("Facts verified with sources", False, "fact check skipped: check facts by hand", 15)
+
+    add("Hook text on screen in the first second", bool(str(plan.get("hook_overlay") or "").strip()),
+        plan.get("hook_overlay") or "no hook overlay", 5)
+    ret = plan.get("retention") if isinstance(plan.get("retention"), dict) else {}
+    try:
+        open_ok = 0 < int(ret.get("open_loop_scene") or 0) <= 3
+    except (TypeError, ValueError):
+        open_ok = False
+    add("Viewer's question opened by scene 3", open_ok, f"scene {ret.get('open_loop_scene') or '?'}", 5)
+    add("Ending loops back or asks a question", loop_or_question_ending(plan),
+        "last line: " + str((plan.get("scenes") or [{}])[-1].get("narration", ""))[:60], 10)
+    add("Channel's own takeaway is spoken", takeaway_spoken(plan), plan.get("takeaway") or "missing", 10)
+
+    variety = plan.get("_variety")
+    add("Different from recent videos", isinstance(variety, list) and not variety,
+        (variety[0] if variety else "differs from the last 15 videos") if isinstance(variety, list)
+        else "not checked (older plan)", 10)
+
+    title = str(meta.get("title") or plan.get("title") or "")
+    caps = bool(re.search(r"[A-Za-z]", title)) and title == title.upper()
+    add("Title honest length, no ALL CAPS", 0 < len(title) <= 60 and not caps, f"{len(title)} characters", 5)
+    desc = str(meta.get("description") or "")
+    add("Sources listed in the description", "Sources:" in desc, "yes" if "Sources:" in desc else "no sources", 5)
+    disclosed = "AI-generated" in desc and bool(cfg.get("youtube", {}).get("contains_synthetic_media", True))
+    add("AI visuals disclosed", disclosed, "description line + upload label" if disclosed else "missing", 5)
+
+    qa = meta.get("qa") if isinstance(meta.get("qa"), dict) else {}
+    dur = float(qa.get("duration") or 0)
+    qc = cfg.get("quality", {})
+    add("Length in the retention sweet spot", float(qc.get("min_seconds", 25)) <= dur <= float(qc.get("max_seconds", 50)) + 0.5,
+        f"{dur:.0f}s" if dur else "not rendered yet", 5)
+
+    score = sum(c["weight"] for c in checks if c["ok"])
+    build = (meta.get("auto") or {}).get("total_seconds") if isinstance(meta.get("auto"), dict) else None
+    notes = []
+    if build and build > 1800:
+        notes.append(f"Build took {build // 60} minutes (target under 30).")
+    opts = clean_title_options(plan) or ([title] if title else [])
+    return {"score": int(score), "checks": checks, "title_options": opts, "notes": notes}
+
+
+def write_report(folder: Path, report: dict) -> Path:
+    up = Path(folder) / "upload"
+    up.mkdir(parents=True, exist_ok=True)
+    lines = [f"# YouTube readiness score: {report.get('score', 0)}/100", ""]
+    for c in report.get("checks", []):
+        lines.append(f"- [{'x' if c['ok'] else ' '}] {c['check']} ({c['weight']}): {c['detail']}")
+    if report.get("title_options"):
+        lines += ["", "## Title options (pick one in Review & upload)"]
+        lines += [f"{i}. {t}" for i, t in enumerate(report["title_options"], 1)]
+    for n in report.get("notes", []):
+        lines += ["", n]
+    lines += ["", "Before you approve: watch it once with sound, check one fact against the sources, and make sure",
+              "the title is fully paid off by the video."]
+    path = up / "READINESS.md"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (up / "title_options.txt").write_text("\n".join(report.get("title_options", [])), encoding="utf-8")
+    return path
