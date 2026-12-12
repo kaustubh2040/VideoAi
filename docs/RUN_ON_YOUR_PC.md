@@ -27,6 +27,8 @@
    - watch the whole video once with sound and check one fact against the listed sources;
    - press **Approve** (or **Approve & upload to YouTube** once your channel is connected in tab 5);
    - if QA failed, the button unlocks after you tick that you checked the problems.
+   - the caption under the video says which edit style was used and which effects were added
+     (for example "Mystery · clock, route, storm"). To change a transition, use tab 4's Continuity editor.
 3. Everything for a manual upload is in `output\<video id>\upload\`: title, description, tags, pinned comment,
    thumbnail frame and `READINESS.md`.
 
@@ -49,4 +51,7 @@ says a quota is used up, wait until the next day instead of retrying again and a
 - The black window stays open and shows the error. Details are in `logs\startup.log` and `logs\streamlit.log`.
 - Double-click `check_setup.bat` to see which keys and services work.
 - To start over with fresh settings, delete `config.toml` (your keys in `.env` stay).
+- If you kept an older `config.toml`, the new `[edit]` and `[effects]` settings are on by default anyway; copy
+  them from `config.example.toml` only if you want to change them.
+- An error that mentions `BidiComponentInvalidIdError` is fixed in v4.1: download the new ZIP.
 - Never upload `.env`, `client_secret.json` or the `data` folder anywhere.

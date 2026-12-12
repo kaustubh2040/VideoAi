@@ -8,3 +8,9 @@ logs/
 __pycache__/
 .pytest_cache/
 *.pyc
+
+# generated on first run by studio/audio.py (synth_library)
+assets/sfx_synth/*.wav
+!assets/sfx_synth/hit.wav
+!assets/sfx_synth/riser.wav
+!assets/sfx_synth/whoosh.wav

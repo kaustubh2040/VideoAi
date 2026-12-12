@@ -50,6 +50,16 @@ mastering chain.
 - Uploads go out with an English title localisation, into your series playlist, with the question as the first
   comment (pin it in the app). Connect the channel in tab 5.
 
+### v4.1: every video edited for its own story
+- YouTube's inauthentic-content rule (July 2025) targets channels whose videos follow one repeated template.
+  Each video now gets one of 8 edit styles that fits the story, never the same style twice in a row, with its
+  own grade, transitions and caption colour.
+- Edits follow the script: a place gets a map with a pin, a journey a route line, a time a clock, a year a
+  timeline, and rain, storms, fire, snow or fog appear when the story or the picture has them. At least 3 per
+  video, each with its own generated sound. This is visible effort per video, which is what reviewers look for.
+- Keep the identity steady anyway: same voice, same sign-off, same caption font. The variety is in the edit,
+  not the brand.
+
 ## 3. Positioning
 - **Niche:** "Untold stories of Indian history" in Hindi. Keep it narrow for the first 100 videos.
 - **Channel promise** (bio and banner): *"इतिहास की वो कहानियाँ जो किताबों में नहीं मिलीं, 60 सेकंड में, सबूत के साथ।"*

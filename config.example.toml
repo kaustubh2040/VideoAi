@@ -180,3 +180,18 @@ ai_motion_masks = true        # living motion on AI-marked fire/water/clouds/smo
 local_motion_masks = true     # plus the local sky/water detector
 auto_fix_length = true        # too long? tighten the script, re-voice, re-render once
 daily_uses_auto = true        # the scheduler makes videos with the same Auto pipeline
+
+[edit]
+# v4.1: every topic gets its own edit style (8 styles: battle, royal court, mystery, journey,
+# tragedy, intrigue, folk legend, builders) so videos never share one fixed structure.
+templates = true
+# force_template = "mystery_night"   # optional: always use one style
+
+[effects]
+# v4.1: animated maps, route lines, clocks, timelines and weather (rain, storm, lightning, snow,
+# fire embers, dust, fog, smoke, sun rays), placed on the word that is spoken. All drawn by the
+# app itself, so nothing here can carry a copyright claim.
+enabled = true
+min_effects = 3      # every video gets at least this many
+max_graphics = 3     # maps / clocks / timelines per video
+max_weather = 4      # scenes with a weather or atmosphere layer

@@ -11,7 +11,7 @@ from studio.config import OUTPUT, ROOT, load_config
 
 st.set_page_config(page_title="Local Shorts Studio", page_icon="🎬", layout="wide")
 st.title("🎬 Local Shorts Studio")
-st.caption("Shorts v4.0 · evidence-checked facts · one real photo per video · one-click YouTube upload · YouTube-ready checks · timed explainer graphics")
+st.caption("Shorts v4.1 · topic edit styles · transitions with sound · maps, clocks & weather effects · evidence-checked facts · one real photo per video · one-click YouTube upload · YouTube-ready checks · timed explainer graphics")
 
 cfg = load_config()
 tab_make, tab_visual, tab_living, tab_queue, tab_youtube, tab_polish, tab_setup = st.tabs([
@@ -131,6 +131,10 @@ with tab_queue:
                 v = folder / "final_video.mp4"
                 if v.exists():
                     st.video(str(v))
+                    style = (it.get("edit_template") or {}).get("label", "")
+                    shown = list(dict.fromkeys(e.get("type", "") for e in (it.get("effects") or {}).get("items", [])))
+                    if style or shown:  # v4.1
+                        st.caption(" · ".join(x for x in (style, ", ".join(shown)) if x))
                 storyboard = folder / "review_storyboard.jpg"
                 if storyboard.exists():
                     st.image(str(storyboard), caption="All generated shots — inspect for modern objects, duplicates and fantasy architecture")

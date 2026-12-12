@@ -20,7 +20,7 @@ def preview(folder: Path, index: int, style: str, duration: float = 0.2,
     data = json.loads((folder / 'plan.json').read_text(encoding='utf-8'))
     if index < 1 or index >= len(data['scenes']):
         raise ValueError('Invalid scene boundary')
-    if style not in continuity.STYLES:
+    if style not in continuity.ALL_STYLES:
         raise ValueError('Invalid transition')
     if style == 'dissolve' and not 0.08 <= duration <= 0.35:
         raise ValueError('Invalid dissolve length')
@@ -40,7 +40,7 @@ def preview(folder: Path, index: int, style: str, duration: float = 0.2,
                       mc={'engine':'kenburns'})
     output = outdir / f'boundary_{index:02d}_{style}.mp4'
     render.join_with_transitions([left, right], [pre + overlap, post], output,
-                                 [overlap], 25, fps)
+                                 [overlap], 25, fps, styles=[style])
     left.unlink(missing_ok=True)
     right.unlink(missing_ok=True)
     return output

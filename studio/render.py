@@ -145,18 +145,31 @@ def video_clip(src: Path, out: Path, seconds: float, W: int, H: int, fps: int, c
 
 
 def join_with_transitions(clips: list[Path], lengths: list[float], out: Path,
-                          fades: list[float], crf: int, fps: int = 30):
+                          fades: list[float], crf: int, fps: int = 30, styles: list[str] | None = None):
     """Join shots in one FFmpeg graph with no ghosting at hard cuts.
 
     Hard cuts use the custom xfade expression B: the new scene is shown whole,
     not blended with the old one. A one-frame overlap is an FFmpeg timing
     requirement; its display is still a clean cut. Quiet beats use a brief fade.
+    v4.1: when `styles` names template transitions (whip, flash, dip to black ...),
+    transitions.join renders them without chaining xfade; any problem falls back here.
     """
     if len(clips) == 1:
         shutil.copy2(clips[0], out)
         return
     if len(fades) != len(clips) - 1:
         raise ValueError("One transition decision is required per boundary")
+    if styles and len(styles) == len(fades) and any(s not in ("cut", "dissolve") for s in styles):
+        from . import transitions
+        expected = sum(float(x) for x in lengths) - sum(max(1 / fps, float(f)) for f in fades)
+        try:
+            transitions.join(clips, lengths, styles, fades, out, crf, fps, run, encoder)
+            actual = video_stream_seconds(out)
+            if abs(actual - expected) <= max(0.25, 4 / fps):
+                return
+            print(f"  ! transitions returned {actual:.2f}s for {expected:.2f}s; using classic join")
+        except Exception as error:
+            print(f"  ! transitions failed ({str(error)[-150:]}); using classic join")
     inputs = [arg for clip in clips for arg in ("-i", str(clip))]
     # Group consecutive *clean cuts* into one concat stream. Chaining custom
     # xfade for every cut truncated the picture when a Short had many scenes.
@@ -307,7 +320,7 @@ def chunk_words(words: list[dict], max_words=4, max_chars=24) -> list[list[dict]
 def write_ass(words: list[dict], hook: str, path: Path, rc: dict, total: float,
               cards: list[dict] | None = None, scene_images: list[Path] | None = None,
               visual_plan: dict | None = None, scenes: list[dict] | None = None,
-              beat_plan: dict | None = None):
+              beat_plan: dict | None = None, extra_events: list[str] | None = None):
     """Compact, subject-aware documentary typography without opaque black bars.
 
     Hooks and fact cards are placed using actual scene frames, protecting faces
@@ -372,6 +385,7 @@ def write_ass(words: list[dict], hook: str, path: Path, rc: dict, total: float,
         lines.extend(explainer.hook_events(_clean(hook), rc, y, hook_end))
     lines.extend(visual_events)
     lines.extend(x_events)
+    lines.extend(extra_events or [])  # v4.1 maps, clocks, timelines (effects.py)
     chunks = chunk_words(words)
     for ci, ch in enumerate(chunks):
         next_start = chunks[ci + 1][0]["start"] if ci + 1 < len(chunks) else total
@@ -403,17 +417,24 @@ def pick_music(music_dir: Path) -> Path | None:
 
 
 def render_clips(folder: Path, scenes: list[dict], rc: dict, workers: int = 3,
-                 mc: dict | None = None, cinematic: dict | None = None):
+                 mc: dict | None = None, cinematic: dict | None = None, template: dict | None = None,
+                 plan_scenes: list[dict] | None = None):
     """Render every source shot only once, preserving audio-boundary timing."""
     from concurrent.futures import ThreadPoolExecutor
     from . import continuity
     W, H, fps, crf = int(rc["width"]), int(rc["height"]), int(rc["fps"]), int(rc.get("crf", 18))
+    styles = None
     if (cinematic or {}).get("enabled", True):
-        edit_plan = continuity.get_or_create(folder, scenes)
+        edit_plan = continuity.get_or_create(folder, scenes, template=template, plan_scenes=plan_scenes)
         fades = continuity.fade_lengths(edit_plan, scenes, fps)
+        styles = [b["style"] for b in edit_plan["boundaries"]]
+        # a transition that the length limit shrank to nothing becomes a clean cut
+        styles = [st if (st == "cut" or f >= 2 / fps) else "cut" for st, f in zip(styles, fades)]
+        fades = [f if (st != "cut") else round(1.0 / fps, 8) for st, f in zip(styles, fades)]
     else:
         # Film-style cuts are still preferable to random slide/circle transitions.
         fades = [0.0] * max(0, len(scenes) - 1)
+    render_clips.last_styles = styles
     clips_dir = folder / "scene_clips"
     clips_dir.mkdir(exist_ok=True)
     jobs = []
@@ -452,18 +473,21 @@ def render_clips(folder: Path, scenes: list[dict], rc: dict, workers: int = 3,
 def assemble(folder: Path, scenes: list[dict], hook: str, rc: dict, music: Path | None,
              narration: Path, fx_bed: Path | None = None, workers: int = 3, mc: dict | None = None,
              cinematic: dict | None = None, visual_plan: dict | None = None,
-             beat_plan: dict | None = None) -> Path:
+             beat_plan: dict | None = None, template: dict | None = None,
+             effects: dict | None = None, plan_scenes: list[dict] | None = None) -> Path:
     """scenes: [{'kind': 'image'|'video', 'src': Path, 'motion': str, 'audio': {'duration','words'}}]
     narration: the finished (mastered) voice track whose timing matches the scene durations."""
     fps, crf = int(rc["fps"]), int(rc.get("crf", 18))
-    clips, lengths, fades = render_clips(folder, scenes, rc, workers, mc, cinematic)
+    clips, lengths, fades = render_clips(folder, scenes, rc, workers, mc, cinematic, template=template,
+                                         plan_scenes=plan_scenes)
+    styles = getattr(render_clips, "last_styles", None)
     words, t0 = [], 0.0
     for s in scenes:
         a = s["audio"]
         words += [{"text": w["text"], "start": w["start"] + t0, "end": w["end"] + t0} for w in a["words"]]
         t0 += a["duration"]
     total = t0
-    join_with_transitions(clips, lengths, folder / "picture.mp4", fades, crf, fps)
+    join_with_transitions(clips, lengths, folder / "picture.mp4", fades, crf, fps, styles=styles)
     cards, t1 = [], 0.0
     for i, s in enumerate(scenes, 1):
         if s.get("card"):
@@ -471,7 +495,8 @@ def assemble(folder: Path, scenes: list[dict], hook: str, rc: dict, music: Path 
         t1 += s["audio"]["duration"]
     write_ass(words, hook, folder / "captions.ass", rc, total, cards,
               scene_images=[Path(s["src"]) for s in scenes if s.get("kind") == "image"],
-              visual_plan=visual_plan, scenes=scenes, beat_plan=beat_plan)
+              visual_plan=visual_plan, scenes=scenes, beat_plan=beat_plan,
+              extra_events=(effects or {}).get("ass", []))
 
     lufs = rc.get("target_lufs", -14)
     norm = f"loudnorm=I={lufs}:TP=-1.5:LRA=11,aresample=48000"
@@ -497,7 +522,25 @@ def assemble(folder: Path, scenes: list[dict], hook: str, rc: dict, music: Path 
         parts.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,{norm}[a]")
     else:
         parts[0] = f"[1:a]{norm}[a]"
-    cmd += ["-filter_complex", f"[0:v]ass=captions.ass[v];{';'.join(parts)}", "-map", "[v]", "-map", "[a]",
+    # v4.1: colour grade of the edit template, then weather/atmosphere overlays, then all text
+    vchain, vlabel = [], "[0:v]"
+    next_in = 2 + bool(music) + bool(fx_bed)
+    grade = (effects or {}).get("grade", "")
+    if grade:
+        vchain.append(f"{vlabel}{grade}[g]")
+        vlabel = "[g]"
+    for k, ov in enumerate((effects or {}).get("overlays", [])):
+        path, a, b = Path(ov["path"]), float(ov["start"]), float(ov["end"])
+        if not path.is_file() or b - a < 0.2:
+            continue
+        cmd += ["-itsoffset", f"{a:.3f}", "-i", str(path.resolve())]
+        idx_ov, next_in = next_in, next_in + 1
+        vchain.append(f"[{idx_ov}:v]scale={rc['width']}:{rc['height']},format=rgba,"
+                      f"fade=t=in:st={a:.3f}:d=0.25:alpha=1,fade=t=out:st={max(a, b - 0.3):.3f}:d=0.3:alpha=1[o{k}];"
+                      f"{vlabel}[o{k}]overlay=eof_action=pass:enable='between(t,{a:.3f},{b:.3f})'[w{k}]")
+        vlabel = f"[w{k}]"
+    vchain.append(f"{vlabel}ass=captions.ass[v]")
+    cmd += ["-filter_complex", f"{';'.join(vchain)};{';'.join(parts)}", "-map", "[v]", "-map", "[a]",
             "-t", f"{total:.3f}", "-r", fps, *encoder(True, crf), "-profile:v", "high", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-movflags", "+faststart", "final_video.mp4"]
     run(cmd, cwd=folder)

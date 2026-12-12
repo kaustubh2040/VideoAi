@@ -12,7 +12,7 @@ def render_cinematic_tab(cfg):
     import streamlit as st
 
     st.subheader('Cinematic Polish — scene transitions')
-    st.caption('Film-style cuts and brief, restrained dissolves. No random slide/circle transitions. '
+    st.caption('Each boundary uses the transition the story and the video\'s edit style picked (cut, dissolve, whip, push, flash, dip to black ...), each with its own small sound. '
                'This uses your existing images and voice; no new topics or AI requests.')
     items = [x for x in reversed(pipeline.queue()) if
              (OUTPUT / x['id'] / 'final_video.mp4').is_file() and
@@ -53,14 +53,26 @@ def render_cinematic_tab(cfg):
             else:
                 st.caption(f'Scene {number}: stock/video')
             st.caption(str(scenes_p[number-1].get('narration',''))[:140])
-    options = list(continuity.STYLES)
+    options = list(continuity.ALL_STYLES)
+    labels = {'cut': 'Clean cut (recommended for action)', 'dissolve': 'Short soft dissolve',
+              'blur_dissolve': 'Blur dissolve (dreamy)', 'whip_left': 'Whip pan left (fast, whoosh)',
+              'whip_right': 'Whip pan right (fast, whoosh)', 'push_left': 'Push left (journey)',
+              'push_up': 'Push up', 'smooth_left': 'Smooth wipe', 'zoom_through': 'Zoom through',
+              'flash': 'White flash (lightning, reveal)', 'dip_black': 'Dip to black (time passes)',
+              'light_leak': 'Warm light leak'}
     style = st.selectbox('Edit', options, index=options.index(current['style']),
-                         format_func=lambda v:'Clean cut (recommended for action)' if v=='cut'
-                                               else 'Short soft dissolve',
+                         format_func=lambda v: labels.get(v, v),
                          key=f'polish_style_{vid}_{index}')
-    duration = (st.slider('Dissolve duration (seconds)', 0.08, 0.35,
-                          float(max(0.08,current['duration'] or 0.20)), step=0.01,
-                          key=f'polish_duration_{vid}_{index}') if style=='dissolve' else 0.0)
+    if style == 'dissolve':
+        duration = st.slider('Dissolve duration (seconds)', 0.08, 0.35,
+                             float(min(0.35, max(0.08, current['duration'] or 0.20))), step=0.01,
+                             key=f'polish_duration_{vid}_{index}')
+    elif style != 'cut':
+        duration = st.slider('Transition duration (seconds)', 0.15, 0.60,
+                             float(min(0.60, max(0.15, current['duration'] or 0.30))), step=0.01,
+                             key=f'polish_duration_{vid}_{index}')
+    else:
+        duration = 0.0
     st.caption('Current rationale: '+current.get('reason',''))
     a,b,c = st.columns(3)
     if a.button('Save this edit', key=f'save_polish_{vid}_{index}'):

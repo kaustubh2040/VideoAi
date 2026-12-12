@@ -13,6 +13,12 @@ import numpy as np
 from PIL import Image, ImageOps
 
 STYLES = ("cut", "dissolve")
+# v4.1: motivated transitions chosen by the edit template (see transitions.py). The classic
+# automatic plan above still only uses cuts and dissolves; these appear when a template is active
+# or when you pick one in the editor.
+EXTRA_STYLES = ("blur_dissolve", "whip_left", "whip_right", "push_left", "push_up", "smooth_left",
+                "zoom_through", "flash", "dip_black", "light_leak")
+ALL_STYLES = STYLES + EXTRA_STYLES
 DEFAULT_DISSOLVE = 0.20
 PLAN_FILENAME = "continuity.json"
 
@@ -72,13 +78,15 @@ def validate(plan: dict, scene_count: int) -> dict:
         if not isinstance(item, dict) or item.get("after_scene") != i:
             raise ValueError(f"Transition order is invalid at scene {i}")
         style = item.get("style")
-        if style not in STYLES:
+        if style not in ALL_STYLES:
             raise ValueError(f"Unsupported transition style: {style!r}")
         duration = float(item.get("duration", 0))
         if not math.isfinite(duration) or (style == "dissolve" and not 0.08 <= duration <= 0.35):
             raise ValueError(f"Dissolve length must be 0.08-0.35 seconds at scene {i}")
+        if style in EXTRA_STYLES and not 0.15 <= duration <= 0.60:
+            raise ValueError(f"Transition length must be 0.15-0.60 seconds at scene {i}")
         checked.append({"after_scene": i, "style": style,
-                        "duration": duration if style == "dissolve" else 0.0,
+                        "duration": duration if style != "cut" else 0.0,
                         "reason": str(item.get("reason", "User-selected edit"))[:160]})
     return {"schema_version": 1, "scene_count": scene_count, "boundaries": checked}
 
@@ -99,11 +107,16 @@ def save(folder: Path, plan: dict) -> Path:
     return p
 
 
-def get_or_create(folder: Path, scenes: list[dict]) -> dict:
+def get_or_create(folder: Path, scenes: list[dict], template: dict | None = None,
+                  plan_scenes: list[dict] | None = None) -> dict:
     existing = load(folder, len(scenes))
     if existing is not None:
         return existing
-    candidate = new_plan(scenes)
+    if template:
+        from . import transitions
+        candidate = transitions.plan_boundaries(scenes, template, plan_scenes=plan_scenes)
+    else:
+        candidate = new_plan(scenes)
     save(folder, candidate)
     return candidate
 

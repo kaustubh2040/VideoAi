@@ -3,6 +3,7 @@
 The browser draws on a transparent overlay. Only a user clicking SAVE sends a
 PNG of the overlay to Streamlit; server code validates it before writing.
 """
+import re
 from functools import lru_cache
 
 HTML = """
@@ -136,6 +137,12 @@ def component():
         "localshorts_living_painter_v1", html=HTML, css=CSS, js=JS)
 
 
+def safe_key(key: str) -> str:
+    """Streamlit 1.6x joins a component id and its event name with "__",
+    so the id itself must never contain two underscores in a row."""
+    return re.sub(r"_{2,}", "_", str(key)).strip("_") or "painter"
+
+
 def painter_widget(*, data, key: str):
     """Use a declared state callback: required by Streamlit Components v2.
 
@@ -144,4 +151,4 @@ def painter_widget(*, data, key: str):
     """
     widget = component()
     return widget(data=data, default={"mask_png": ""},
-                  on_mask_png_change=lambda: None, key=key)
+                  on_mask_png_change=lambda: None, key=safe_key(key))

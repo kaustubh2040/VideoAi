@@ -23,6 +23,8 @@ from pathlib import Path
 
 from . import audio as audio_mod
 from . import images, llm, motion, planner, quality, render, stock, tts, youtube_ready
+from . import edit_templates, transitions
+from . import effects as effects_mod
 from .config import OUTPUT, ROOT, load_config, secret
 
 LANG_CODES = {"Hindi": "hi", "Marathi": "mr", "English": "en"}
@@ -133,7 +135,7 @@ def enforce_runtime(audio: list[dict], cfg: dict, folder: Path) -> list[dict]:
 # ---------------------------------------------------------------- one video
 def new_folder(topic) -> Path:
     stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-    slug = re.sub(r"[^a-zA-Z0-9]+", "_", topic["topic"]).strip("_")[:40] or "video"
+    slug = re.sub(r"[^a-zA-Z0-9]+", "_", topic["topic"]).strip("_")[:40].strip("_") or "video"
     folder = OUTPUT / f"{stamp}_{slug}"
     for sub in ("images", "audio", "stock"):
         (folder / sub).mkdir(parents=True, exist_ok=True)
@@ -580,14 +582,6 @@ def _finish(cfg, folder, plan, topic, scenes, scene_meta, credits, audio, t_star
     narration = folder / "narration.wav"
     audio_mod.master_voice(raw_voice, narration, ac) if ac.get("master_voice", True) else shutil.copy(raw_voice, narration)
     T = float(rc.get("transition_seconds", 0.3))
-    if reuse_sound_bed:
-        # Local editing must not request Freesound or regenerate already approved SFX.
-        fx_file = folder / "fx_bed.wav"
-        fx_bed = fx_file if fx_file.is_file() else None
-        sound_credits = []  # Original description is retained by the safe editor.
-    else:
-        cues, sound_credits, total = audio_mod.plan_cues(audio, scenes_p, T, ac, log)
-        fx_bed = audio_mod.build_fx_bed(folder / "fx_bed.wav", total, cues)
     music_cache = folder / "selected_music.txt"
     if music_cache.is_file():
         chosen = Path(music_cache.read_text(encoding="utf-8").strip())
@@ -625,11 +619,37 @@ def _finish(cfg, folder, plan, topic, scenes, scene_meta, credits, audio, t_star
     aid_plan = visual_director.get_or_create(folder, plan, maximum=int(cfg.get("visual_director", {}).get("max_aids", 3)))
     if not cfg.get("visual_director", {}).get("enabled", True):
         aid_plan = {**aid_plan, "enabled": False}
+    # v4.1: a topic-fitting edit style, motivated transitions with their own sounds, and
+    # animated effects (maps, clocks, timelines, weather) placed on the spoken word.
+    template, styles, fades, fx = _edit_and_effects(cfg, folder, plan, topic, scenes, rc, beat_plan,
+                                                    aid_plan, hook)
+    if fx.get("graphic_scenes"):
+        beat_plan = effects_mod.trim_beats(beat_plan, fx["graphic_scenes"])
+        for k in fx["graphic_scenes"]:
+            if 0 < k <= len(scenes):
+                scenes[k - 1]["card"] = ""  # the map/clock card replaces the small fact tag there
+    if template:
+        rc = {**rc, "caption_highlight": template.get("highlight", rc.get("caption_highlight", "&H0000E5FF"))}
+    if reuse_sound_bed:
+        # Local editing must not request Freesound or regenerate already approved SFX.
+        fx_file = folder / "fx_bed.wav"
+        fx_bed = fx_file if fx_file.is_file() else None
+        sound_credits = []  # Original description is retained by the safe editor.
+    else:
+        own_kit = bool(template) and styles is not None
+        cues, sound_credits, total = audio_mod.plan_cues(audio, scenes_p, T, {**ac, "whooshes": False} if own_kit
+                                                         else ac, log)
+        if own_kit:
+            cues += transitions.sfx_cues(styles, fades, [float(a["duration"]) for a in audio],
+                                         audio_mod.synth_library(), template)
+        cues += fx.get("cues", [])
+        fx_bed = audio_mod.build_fx_bed(folder / "fx_bed.wav", total, cues)
     log(f"• Rendering ({'living 2.5D motion + effects' if mc.get('engine', 'living') == 'living' else 'Ken Burns'})")
     video = render.assemble(folder, scenes, hook, rc, music, narration, fx_bed,
                             workers=_workers(cfg, "render_workers", 3), mc=mc,
                             cinematic=cfg.get("cinematic", {"enabled": True}),
-                            visual_plan=aid_plan, beat_plan=beat_plan)
+                            visual_plan=aid_plan, beat_plan=beat_plan, template=template,
+                            effects=fx, plan_scenes=scenes_p)
     for sm, sc in zip(scene_meta, scenes):
         if sc.get("shots"):
             sm["shots"] = [{"label": x["label"], "seconds": round(x["dur"], 2)} for x in sc["shots"]]
@@ -650,6 +670,11 @@ def _finish(cfg, folder, plan, topic, scenes, scene_meta, credits, audio, t_star
                              "continuous_camera": True}
     meta["explainer"] = {"overlays": sum(len(v) for v in (beat_plan or {}).get("beats", {}).values()),
                          "source": (beat_plan or {}).get("source", [])}
+    if template:
+        meta["edit_template"] = {"name": template["name"], "label": template.get("label", ""),
+                                 "transitions": {st: (styles or []).count(st) for st in sorted(set(styles or []))}}
+    meta["effects"] = {"count": len(fx.get("shown", [])), "items": fx.get("shown", []),
+                       "minimum_met": bool(fx.get("min_ok"))}
     meta["visual_director"] = {"enabled": bool(aid_plan.get("enabled") and aid_plan.get("verified")),
                                 "selected": sum(bool(a.get("enabled")) for a in aid_plan.get("aids", [])),
                                 "zero_extra_api_calls": True}
@@ -674,6 +699,48 @@ def _finish(cfg, folder, plan, topic, scenes, scene_meta, credits, audio, t_star
                     "music_mood": plan.get("music_mood", "")})
     log(f"  built in {meta['build_seconds']}s")
     return meta
+
+
+def _edit_and_effects(cfg, folder, plan, topic, scenes, rc, beat_plan, aid_plan, hook):
+    """v4.1: returns (template, transition styles, transition lengths, effects). Never raises."""
+    template, styles, fades = None, None, None
+    fx = {"ass": [], "overlays": [], "cues": [], "shown": [], "graphic_scenes": [], "min_ok": False}
+    ec = cfg.get("edit", {})
+    if ec.get("templates", True):
+        try:
+            template = edit_templates.get_or_create(folder, plan, topic=topic, output_dir=OUTPUT,
+                                                    forced=str(ec.get("force_template") or ""))
+            log(f"  edit style: {template.get('label', template['name'])}")
+        except Exception as exc:
+            log(f"  ! edit style skipped: {str(exc)[:160]}")
+            template = None
+    fps = int(rc.get("fps", 30))
+    if cfg.get("cinematic", {"enabled": True}).get("enabled", True):
+        try:
+            from . import continuity
+            edit_plan = continuity.get_or_create(folder, scenes, template=template, plan_scenes=plan["scenes"])
+            fades = continuity.fade_lengths(edit_plan, scenes, fps)
+            styles = [b["style"] for b in edit_plan["boundaries"]]
+            styles = [st if (st == "cut" or f >= 2 / fps) else "cut" for st, f in zip(styles, fades)]
+            fades = [f if st != "cut" else round(1.0 / fps, 8) for st, f in zip(styles, fades)]
+        except Exception as exc:
+            log(f"  ! transition plan skipped: {str(exc)[:160]}")
+            styles, fades = None, None
+    if cfg.get("effects", {}).get("enabled", True):
+        try:
+            total = sum(float(s["audio"]["duration"]) for s in scenes)
+            hook_end = min(float(rc.get("hook_seconds", 3.0)), total) if hook else 0.0
+            avoid = {int(a["scene"]) for a in (aid_plan or {}).get("aids", []) if a.get("enabled")} \
+                if (aid_plan or {}).get("enabled") and (aid_plan or {}).get("verified") else set()
+            fx = effects_mod.build(folder, plan, scenes, template, rc, audio_mod.synth_library(), cfg=cfg,
+                                   beat_plan=beat_plan, hook_end=hook_end, avoid_scenes=avoid, log=log)
+            if template and fx is not None:
+                fx["grade"] = edit_templates.grade_filter(template)
+        except Exception as exc:
+            log(f"  ! effects skipped: {str(exc)[:160]}")
+    elif template:
+        fx["grade"] = edit_templates.grade_filter(template)
+    return template, styles, fades, fx
 
 
 def photo_credits(folder: Path) -> list[dict]:

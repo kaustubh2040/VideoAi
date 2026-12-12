@@ -1,0 +1,380 @@
+"""v4.1 Effects director: decides which animated effects a video gets, where and when.
+
+It reads each scene's narration (what is said), image prompt and planner `fx` list (what the
+picture shows) and the word timings, then places effects exactly on the spoken word:
+
+  graphics  (fx_graphics.py, drawn as vectors)
+     map / route   a place from the gazetteer is named ("दिल्ली से चीन भेजा")
+     clock         a clock time is said ("रात नौ बजे", "आधी रात")
+     timelapse     a span of hours is said ("बारह घंटे")
+     timeline      a year is said ("1345 में")
+  weather / atmosphere  (particles.py, transparent overlay for the whole scene)
+     rain, storm, lightning, snow, embers, dust, fog, smoke, sunrays, motes
+
+Rules:
+  * at least `min_effects` (default 3) and at most a few graphics and weather scenes per video
+  * at most one graphic at a time, never during the hook title, never over another explainer card
+  * a label shown on screen is always words copied from the narration
+  * weather needs the narration or the picture to show it; figurative speech ("बिजली बनकर",
+    "आग बबूला") does not count
+  * if the story has too few triggers, a quiet atmosphere fitting the picture fills the gap
+  * every effect brings its own generated sound (rain bed, thunder, ticking, pin pop ...)
+
+The plan is cached in effects_plan.json next to the video; overlay clips in effects/.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from pathlib import Path
+
+from . import explainer, fx_graphics, gazetteer, particles
+
+FILENAME = "effects_plan.json"
+GRAPHICS = ("map", "route", "clock", "timelapse", "timeline")
+WEATHER = particles.EFFECTS
+
+NUM_WORDS = {"एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पाँच": 5, "पांच": 5, "छह": 6, "छः": 6, "छ": 6, "सात": 7,
+             "आठ": 8, "नौ": 9, "दस": 10, "ग्यारह": 11, "बारह": 12, "चौबीस": 24, "अठारह": 18, "सोलह": 16,
+             "बीस": 20, "पंद्रह": 15, "चौदह": 14, "तेरह": 13, "सत्रह": 17, "छत्तीस": 36, "अड़तालीस": 48,
+             "बहत्तर": 72}
+DAY_PARTS = {"सुबह": "am", "सवेरे": "am", "तड़के": "am", "भोर": "am", "दोपहर": "pm", "शाम": "pm", "रात": "pm",
+             "रात्रि": "pm"}
+_DEV = str.maketrans("०१२३४५६७८९", "0123456789")
+
+# (effect, words in the narration, words in the English image prompt / planner fx)
+WEATHER_RULES = [
+    ("storm", r"तूफ़ान|तूफान|झंझावात|आंधी-तूफ़ान|आंधी-तूफान", r"\bstorm|thunderstorm|tempest"),
+    ("lightning", r"बिजली\s*(?:गिरी|गिर|कड़क|कड़की|कड़कड़ा|चमक|चमकी|कौंध)|आसमानी बिजली|वज्रपात|गड़गड़ाहट",
+     r"lightning|thunderbolt"),
+    ("rain", r"बारिश|वर्षा|बरसात|मूसलाधार|बूंदाबांदी|बूँदें|मानसून|बरस(?:ा|ने|ते|ती)", r"\brain|rainy|downpour|monsoon|raining"),
+    ("snow", r"बर्फ़बारी|बर्फबारी|हिमपात|बर्फ़|बर्फ", r"\bsnow|blizzard|snowfall"),
+    ("dust", r"आंधी|आँधी|रेतीला|रेगिस्तानी|धूल|गर्द|रेत", r"sandstorm|dust storm|dusty|desert wind|dust cloud"),
+    ("embers", r"आग\b|आग में|आग की|आग से|लपट|लपटें|धधक|जलती|जलता|जला दिया|जल उठ|जलाकर|मशालें|मशाल|चिता",
+     r"\bfire\b|flames|burning|embers|blaze|torches|bonfire|pyre"),
+    ("smoke", r"धुआँ|धुंआ|धुएं|धुएँ|बारूद|तोपें|तोप", r"\bsmoke|cannon fire|gunpowder"),
+    ("fog", r"कोहरा|कोहरे|धुंध|कुहासा|कुहरा", r"\bfog|\bmist|misty|foggy|haze"),
+    ("sunrays", r"सूर्योदय|सूरज की (?:पहली )?किरण|धूप|उगता सूरज|भोर की", r"sunrise|sunbeam|god rays|sun rays|dawn light|rays of light"),
+]
+FIGURATIVE = re.compile(r"(बिजली\s*(?:बनकर|की तरह|सी)|तूफ़ान\s*(?:खड़ा|मचा|ला दिया|की तरह)|तूफान\s*(?:खड़ा|मचा|की तरह)|"
+                        r"आग\s*बबूला|दिल में आग|आग लगा दी .*?(?:मन|दिल)|पेट की आग|धूल चटा|धूल में मिला)")
+MOVE = re.compile(r"(से\b.*\b(?:तक|की ओर|की तरफ़|की तरफ)|भेजा|भेजे|रवाना|निकल(?:ा|े|ी)|पहुँच|पहुंच|यात्रा|सफ़र|सफर|"
+                  r"कूच|चढ़ाई|लौट)")
+YEAR_RE = re.compile(r"(?<!\d)(1[0-9]{3}|[5-9][0-9]{2}|20[0-2][0-9])(?!\d)")
+
+# atmosphere that fits a picture (used only to reach the minimum when the story has few triggers)
+ATMOS_FIT = {
+    "embers": r"torch|fire|flame|forge|lamp|candle|night battle|burning",
+    "dust": r"battle|cavalry|army|desert|march|horses|camels|caravan|road|dust",
+    "fog": r"night|mist|forest|river|dawn|ruin|cave|mountain|lonely",
+    "smoke": r"cannon|war|ruin|aftermath|camp",
+    "sunrays": r"sunlight|morning|window|temple|palace|court|sky|golden light|dawn",
+    "motes": r".",
+}
+
+
+def _norm(s: str) -> str:
+    return gazetteer.norm(str(s).translate(_DEV))
+
+
+def _words(scene: dict) -> list[dict]:
+    return list((scene.get("audio") or {}).get("words") or [])
+
+
+def _word_time(words: list[dict], token: str, fallback: float) -> float:
+    key = _norm(token)
+    if not key:
+        return fallback
+    for w in words:
+        wt = _norm(w.get("text", ""))
+        if wt and (wt == key or wt.startswith(key) or key.startswith(wt) and len(wt) >= 3):
+            return float(w.get("start", fallback))
+    return fallback
+
+
+def detect_clock(text: str) -> dict | None:
+    t = str(text).translate(_DEV)
+    toks = t.split()
+    for i, tok in enumerate(toks):
+        clean = re.sub(r"[,।.!?]", "", tok)
+        if clean == "रात" and i > 0 and re.sub(r"[,।.!?]", "", toks[i - 1]) == "आधी":
+            return {"hour": 12, "minute": 0, "label": "आधी रात", "anchor": "आधी"}
+        if clean != "बजे":
+            continue
+        j = i - 1
+        if j < 0:
+            continue
+        num = re.sub(r"[,।.!?]", "", toks[j])
+        hour = int(num) if num.isdigit() else NUM_WORDS.get(num)
+        if not hour or hour > 12:
+            continue
+        minute = 0
+        k = j - 1
+        if k >= 0:
+            mod = re.sub(r"[,।.!?]", "", toks[k])
+            if mod in ("साढ़े", "साढे"):
+                minute, k = 30, k - 1
+            elif mod == "सवा":
+                minute, k = 15, k - 1
+            elif mod == "पौने":
+                hour, minute, k = (hour - 1) or 12, 45, k - 1
+        start = k + 1
+        if k >= 0 and re.sub(r"[,।.!?]", "", toks[k]) in DAY_PARTS:
+            start = k
+        label = " ".join(re.sub(r"[,।.!?]", "", x) for x in toks[start:i + 1])
+        return {"hour": hour, "minute": minute, "label": label, "anchor": toks[start]}
+    return None
+
+
+def detect_hours(text: str) -> dict | None:
+    t = str(text).translate(_DEV)
+    m = re.search(r"(\d{1,2}|" + "|".join(NUM_WORDS) + r")\s+(घंटे|घंटों|घंटा|घण्टे|पहर)", t)
+    if not m:
+        return None
+    raw = m.group(1)
+    n = int(raw) if raw.isdigit() else NUM_WORDS.get(raw, 0)
+    hours = n * 3 if m.group(2) == "पहर" else n
+    if not 1 <= hours <= 72:
+        return None
+    return {"hours": hours, "label": f"{raw} {m.group(2)}", "anchor": raw}
+
+
+def detect_weather(narration: str, prompt: str, fx: list | None) -> list[tuple[str, float, str]]:
+    """[(effect, score, anchor word)] best first. Narration counts double; prompt/fx confirm."""
+    narr = FIGURATIVE.sub(" ", str(narration))
+    pic = (str(prompt) + " " + " ".join(map(str, fx or []))).lower()
+    found = []
+    for effect, hi_re, en_re in WEATHER_RULES:
+        m = re.search(hi_re, narr)
+        said = bool(m)
+        shown = bool(re.search(en_re, pic))
+        if said or shown:
+            score = (2.0 if said else 0.0) + (1.5 if shown else 0.0)
+            found.append((effect, score, m.group(0).split()[0] if m else ""))
+    names = {f[0] for f in found}
+    if "storm" in names and not ({"rain", "lightning"} & names) and "dust" in names:
+        found = [f for f in found if f[0] != "storm"]  # "आंधी-तूफ़ान" in a desert = dust storm
+    if "rain" in names and "lightning" in names:
+        found.append(("storm", 4.0, next(f[2] for f in found if f[0] in ("lightning", "rain"))))
+    return sorted(found, key=lambda f: -f[1])
+
+
+def _scene_text(ps: dict) -> str:
+    return str(ps.get("narration", ""))
+
+
+def plan(plan_doc: dict, scenes: list[dict], template: dict | None, *, cfg: dict | None = None,
+         beat_plan: dict | None = None, hook_end: float = 3.0, avoid_scenes=()) -> dict:
+    """Pure decision step (no rendering). Returns {'items': [...], 'min_ok': bool}."""
+    ec = (cfg or {}).get("effects", {})
+    min_effects = int(ec.get("min_effects", 3))
+    max_graphics = int(ec.get("max_graphics", 3))
+    max_weather = int(ec.get("max_weather", 4))
+    pscenes = plan_doc.get("scenes", [])
+    offsets, t = [], 0.0
+    for s in scenes:
+        offsets.append(t)
+        t += float(s["audio"]["duration"])
+    total = t
+    big_beats = {"date", "stat", "place", "quote", "versus", "callout", "keyword", "question"}
+    beats = (beat_plan or {}).get("beats", {})
+    cands = []
+    all_years = []
+    for i, ps in enumerate(pscenes[:len(scenes)]):
+        all_years += [int(y) for y in YEAR_RE.findall(_scene_text(ps).translate(_DEV))]
+    for i, ps in enumerate(pscenes[:len(scenes)]):
+        text = _scene_text(ps)
+        words = _words(scenes[i])
+        s0, dur = offsets[i], float(scenes[i]["audio"]["duration"])
+        last = i == len(scenes) - 1
+        places = gazetteer.find(text)
+        if places and not last:
+            route = len(places) >= 2 and bool(MOVE.search(text))
+            anchor = places[0]["name"]
+            cands.append({"type": "route" if route else "map", "scene": i + 1, "score": 3.2 if route else 2.6,
+                          "places": places[:2] if route else places[:1], "anchor": anchor,
+                          "at": s0 + _word_time(words, anchor, 0.25)})
+        ck = detect_clock(text)
+        if ck and not last:
+            cands.append({"type": "clock", "scene": i + 1, "score": 3.0, **ck,
+                          "at": s0 + _word_time(words, ck["anchor"], 0.25)})
+        hr = detect_hours(text)
+        if hr and not last:
+            cands.append({"type": "timelapse", "scene": i + 1, "score": 2.7, **hr,
+                          "at": s0 + _word_time(words, hr["anchor"], 0.25)})
+        ys = YEAR_RE.findall(text.translate(_DEV))
+        if ys and not last:
+            y = int(ys[0])
+            cands.append({"type": "timeline", "scene": i + 1, "score": 2.2, "year": y, "label": ys[0],
+                          "others": all_years, "anchor": ys[0], "at": s0 + _word_time(words, ys[0], 0.25)})
+        for effect, sc, anchor in detect_weather(text, ps.get("image_prompt", ""), ps.get("fx")):
+            cands.append({"type": effect, "scene": i + 1, "score": sc, "anchor": anchor,
+                          "at": s0 + (_word_time(words, anchor, 0.3) if anchor else 0.3)})
+    prefer_maps = bool((template or {}).get("prefer_maps"))
+    for c in cands:
+        if prefer_maps and c["type"] in ("map", "route"):
+            c["score"] += 0.8
+    chosen, used_graphic_scenes, weather_scenes = [], set(), set()
+    busy: list[tuple[float, float]] = []
+    seen_kinds: dict[str, int] = {}
+    for c in sorted(cands, key=lambda c: (-c["score"], c["scene"])):
+        i = c["scene"] - 1
+        s0, s1 = offsets[i], offsets[i] + float(scenes[i]["audio"]["duration"])
+        if c["type"] in GRAPHICS:
+            if len(used_graphic_scenes) >= max_graphics or c["scene"] in used_graphic_scenes \
+                    or c["scene"] in avoid_scenes:
+                continue
+            group = {"timelapse": "clock", "route": "map"}.get(c["type"], c["type"])  # one clock face per video
+            if seen_kinds.get(group, 0) >= (2 if group == "map" else 1):
+                continue
+            want = {"map": 3.0, "route": 3.6, "clock": 2.7, "timelapse": 2.9, "timeline": 2.7}[c["type"]]
+            a = max(c["at"] - 0.1, s0 + 0.1, hook_end + 0.15)
+            limit = s1 - 0.06
+            nxt_has_beat = any(b.get("type") in big_beats for b in beats.get(str(c["scene"] + 1), []))
+            if c["scene"] < len(scenes) and not nxt_has_beat:
+                limit = s1 + 0.9  # a card may stay a moment into the next shot
+            b = min(a + want, limit, total - 0.3)
+            if b - a < 1.8:
+                continue
+            if any(not (b <= x0 or a >= x1) for x0, x1 in busy):
+                continue
+            busy.append((a, b))
+            used_graphic_scenes.add(c["scene"])
+            seen_kinds[group] = seen_kinds.get(group, 0) + 1
+            chosen.append({**c, "start": round(a, 3), "end": round(b, 3)})
+        else:
+            if c["scene"] in weather_scenes or len(weather_scenes) >= max_weather:
+                continue
+            if c["score"] < 1.5:
+                continue
+            weather_scenes.add(c["scene"])
+            chosen.append({**c, "start": round(s0, 3), "end": round(s1, 3)})
+    # reach the minimum with a quiet atmosphere that fits the picture
+    if len(chosen) < min_effects and pscenes:
+        atmos = list((template or {}).get("atmosphere") or ["motes"])
+        order = [0] + sorted(range(1, len(scenes)), key=lambda k: -float(scenes[k]["audio"]["duration"]))
+        for i in order:
+            if len(chosen) >= min_effects:
+                break
+            if (i + 1) in weather_scenes or i >= len(pscenes):
+                continue
+            prompt = str(pscenes[i].get("image_prompt", "")).lower()
+            pick = next((a for a in atmos if re.search(ATMOS_FIT.get(a, "."), prompt)), None) or "motes"
+            s0, s1 = offsets[i], offsets[i] + float(scenes[i]["audio"]["duration"])
+            weather_scenes.add(i + 1)
+            chosen.append({"type": pick, "scene": i + 1, "score": 0.5, "anchor": "", "at": s0,
+                           "start": round(s0, 3), "end": round(s1, 3), "filler": True})
+    chosen.sort(key=lambda c: c["start"])
+    return {"items": chosen, "min_ok": len(chosen) >= min_effects, "total": round(total, 3)}
+
+
+def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | None, rc: dict, synth: dict, *,
+          cfg: dict | None = None, beat_plan: dict | None = None, hook_end: float = 3.0, avoid_scenes=(),
+          log=print) -> dict:
+    """Decide + render: ASS events, overlay clips, sound cues. Never raises (returns empty on failure)."""
+    folder = Path(folder)
+    W, H, fps = int(rc.get("width", 1080)), int(rc.get("height", 1920)), int(rc.get("fps", 30))
+    sig = hashlib.sha1(json.dumps([[s.get("narration", "") for s in plan_doc.get("scenes", [])],
+                                   [round(float(s["audio"]["duration"]), 3) for s in scenes],
+                                   (template or {}).get("name"), sorted(avoid_scenes),
+                                   (cfg or {}).get("effects", {})], ensure_ascii=False, default=str).encode()).hexdigest()[:16]
+    cache = folder / FILENAME
+    decided = None
+    if cache.is_file():
+        try:
+            data = json.loads(cache.read_text(encoding="utf-8"))
+            if data.get("sig") == sig:
+                decided = data
+        except (OSError, ValueError):
+            decided = None
+    if decided is None:
+        decided = {"sig": sig, **plan(plan_doc, scenes, template, cfg=cfg, beat_plan=beat_plan, hook_end=hook_end,
+                                       avoid_scenes=set(avoid_scenes))}
+        try:
+            cache.write_text(json.dumps(decided, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+    cv = explainer.Canvas(W, H)
+    overlays, cues, shown = [], [], []
+    fx_dir = folder / "effects"
+    sfx_db = float((template or {}).get("sfx_db", -16)) + 16 + 3  # effects sit a little above transitions
+    pscenes = plan_doc.get("scenes", [])
+
+    def cue(name, start, gain, dur=None, loop=False, fade=0.05):
+        if name in synth:
+            c = {"path": synth[name], "start": max(0.0, float(start)), "gain_db": gain + sfx_db, "kind": "effect"}
+            if dur:
+                c.update({"dur": float(dur), "loop": loop, "fade": fade})
+            cues.append(c)
+
+    for it in decided["items"]:
+        kind, a, b = it["type"], float(it["start"]), float(it["end"])
+        try:
+            if kind in ("map", "route"):
+                fx_graphics.map_events(cv, a, b, it["places"], route=(kind == "route"))
+                cue("paper", a, -16)
+                cue("pop", a + 0.62, -14)
+                if kind == "route":
+                    cue("swoosh_low", a + 0.5, -16)
+                    cue("pop", a + 0.55 + min(1.6, max(0.9, (b - a) * 0.45)) + 0.62, -14)
+            elif kind == "clock":
+                ticks = fx_graphics.clock_events(cv, a, b, hour=it["hour"], minute=it.get("minute", 0),
+                                                 label=it.get("label", ""))
+                for tt in ticks:
+                    cue("tick", tt, -18)
+                cue("chime", ticks[-1] + 0.15 if ticks else a + 1.0, -16)
+            elif kind == "timelapse":
+                ticks = fx_graphics.clock_events(cv, a, b, spin_hours=it["hours"], label=it.get("label", ""))
+                for tt in ticks:
+                    cue("tick", tt, -20)
+                cue("swoosh_low", a + 0.3, -18)
+            elif kind == "timeline":
+                land = fx_graphics.timeline_events(cv, a, b, int(it["year"]), it.get("label", ""),
+                                                   other_years=it.get("others"))
+                cue("swoosh_low", a + 0.5, -17)
+                cue("pop", land, -13)
+            elif kind in WEATHER:
+                seed = int(hashlib.sha1(f"{folder.name}{it['scene']}{kind}".encode()).hexdigest()[:6], 16)
+                length = round(b - a + 0.2, 2)
+                strikes = None
+                if kind in ("storm", "lightning"):
+                    first = max(0.25, min(length - 0.6, float(it.get("at", a)) - a + 0.05))
+                    strikes = [round(first, 2)] + ([round(min(length - 0.4, first + 1.6), 2)] if length > first + 2.2 else [])
+                out = fx_dir / f"scene{it['scene']:02d}_{kind}_{seed % 10000}_{int(length * 100)}.mov"
+                fx_dir.mkdir(exist_ok=True)
+                particles.render(kind, length, out, fps=fps, seed=seed, strikes=strikes)
+                overlays.append({"path": str(out), "start": a, "end": b, "effect": kind})
+                amb = str(pscenes[it["scene"] - 1].get("ambience", "")).lower() if it["scene"] - 1 < len(pscenes) else ""
+                if kind in ("rain", "storm") and "rain" not in amb:
+                    cue("rain_loop", a, -24, dur=b - a, loop=True, fade=0.4)
+                if kind in ("storm", "lightning"):
+                    for s_ in strikes or []:
+                        cue("thunder", a + s_ + 0.12, -11)
+                if kind in ("dust", "snow") and "wind" not in amb:
+                    cue("wind_loop", a, -25, dur=b - a, loop=True, fade=0.5)
+                if kind == "embers" and "fire" not in amb:
+                    cue("fire_loop", a, -26, dur=b - a, loop=True, fade=0.4)
+                if kind == "fog" and (template or {}).get("name") == "mystery_night":
+                    cue("drone_dark", a, -28, dur=b - a, loop=True, fade=0.8)
+            else:
+                continue
+            shown.append({"type": kind, "scene": it["scene"], "start": a, "end": b,
+                          "label": it.get("label") or it.get("anchor") or
+                          ", ".join(p.get("name", "") for p in it.get("places", [])),
+                          "filler": bool(it.get("filler"))})
+        except Exception as exc:  # one effect must never stop the video
+            log(f"  ! effect {kind} in scene {it.get('scene')} skipped: {str(exc)[:140]}")
+    graphic_scenes = {s["scene"] for s in shown if s["type"] in GRAPHICS}
+    log(f"  effects: {len(shown)} ({', '.join(s['type'] for s in shown) or 'none'})")
+    return {"ass": cv.lines, "overlays": overlays, "cues": cues, "shown": shown,
+            "graphic_scenes": sorted(graphic_scenes), "min_ok": len(shown) >= int((cfg or {}).get("effects", {}).get("min_effects", 3))}
+
+
+def trim_beats(beat_plan: dict | None, graphic_scenes: list[int]) -> dict | None:
+    """A map/clock/timeline replaces the explainer's own card in that scene; small top tags stay."""
+    if not beat_plan or not graphic_scenes:
+        return beat_plan
+    beats = {k: [b for b in v if int(k) not in graphic_scenes or b.get("type") in ("source", "legend")]
+             for k, v in (beat_plan.get("beats") or {}).items()}
+    return {**beat_plan, "beats": {k: v for k, v in beats.items() if v}}
