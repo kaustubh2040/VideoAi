@@ -101,3 +101,23 @@ Settings in `config.toml` under `[effects]`: `max_assets = 5`, `edit_moves = tru
 176 automated tests pass (15 new). A test render with five scenes produced a map, a counting number, falling
 coins, a cannon blast, a seal and petals, two push-ins and a flashback, all placed away from faces.
 Not yet tested on Windows.
+
+## v4.3.1 fix (Dec 13): render stopped on a late push-in
+
+**What happened**: the Bernier video stopped at the final render with
+`Error when evaluating the expression 'trunc(1920*(1+0.12*between(t,28.969,...)...`.
+The push-in formula used `exp(-(t-28.969)*38)`. Before the push-in starts that is `exp(+1100)`, which is
+infinity, and `0 x infinity` is not a number, so FFmpeg could not size the frame. It only happened when a
+push-in landed later than about 19 seconds into the video, which is why the earlier test renders passed.
+
+**Fix**:
+- Every push-in, cannon shake and flash formula now uses the time since the effect started, clamped to
+  0-2 seconds, so it stays finite at every moment of any length of video. The effect looks the same.
+- Before the final render, each screen effect's formula is checked in Python over the whole video; an
+  unsafe one is dropped on its own and logged, instead of stopping the video.
+- If FFmpeg still refuses the push-in/shake pass, the final render runs once more without it (one retry,
+  never a loop) and the log says why.
+- 6 new tests (`tests/test_v431_screen_fix.py`), including a real FFmpeg render with effects at 28 to 55 s.
+
+**Your stopped video**: it was kept. Open tab 3 (Living scenes / Render) and resume it; the narration,
+images and plan are reused, only the render runs again.

@@ -1,4 +1,4 @@
-# Local Shorts Studio v4.3
+# Local Shorts Studio v4.3.1
 
 Makes finished, upload-ready YouTube Shorts (Hindi history / mysteries by default) on your own Windows PC,
 using free AI services: research, fact-checked script, images, narration, motion, captions, music and QA.

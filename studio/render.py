@@ -552,9 +552,15 @@ def assemble(folder: Path, scenes: list[dict], hook: str, rc: dict, music: Path 
     vchain, vlabel = [], "[0:v]"
     next_in = 2 + bool(music) + bool(fx_bed)
     screen = (effects or {}).get("screen") or []
+    screen_step = ""
     if screen:  # v4.3: push-ins, camera shake, flashes, heartbeat and flashback on the picture itself
         from . import asset_library
+        screen, dropped = asset_library.safe_screen_items(screen, total)
+        if dropped:
+            print(f"  ! screen effects dropped (formula not safe for the whole video): "
+                  f"{', '.join(d.get('type', '?') for d in dropped)}")
         sf = asset_library.screen_filter(screen, int(rc["width"]), int(rc["height"]))
+        screen_step = f"{vlabel}{sf}[sc]" if sf else ""
         if sf:
             vchain.append(f"{vlabel}{sf}[sc]")
             vlabel = "[sc]"
@@ -576,5 +582,15 @@ def assemble(folder: Path, scenes: list[dict], hook: str, rc: dict, music: Path 
     cmd += ["-filter_complex", f"{';'.join(vchain)};{';'.join(parts)}", "-map", "[v]", "-map", "[a]",
             "-t", f"{total:.3f}", "-r", fps, *encoder(True, crf), "-profile:v", "high", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-movflags", "+faststart", "final_video.mp4"]
-    run(cmd, cwd=folder)
+    try:
+        run(cmd, cwd=folder)
+    except RuntimeError as exc:
+        if not screen_step or "[sc]" not in cmd[cmd.index("-filter_complex") + 1]:
+            raise
+        # v4.3.1 guard: if the push-in / shake pass is what FFmpeg refused, render once more without it
+        # (one retry only, never a loop) so the video still comes out, and say why in the log.
+        print(f"  ! final render failed with screen effects, retrying once without them: {str(exc)[-300:]}")
+        i = cmd.index("-filter_complex") + 1
+        cmd[i] = cmd[i].replace(screen_step + ";", "", 1).replace("[sc]", "[0:v]")
+        run(cmd, cwd=folder)
     return folder / "final_video.mp4"

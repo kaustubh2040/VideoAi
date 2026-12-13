@@ -515,35 +515,98 @@ def draw_stamp(cv: Canvas, item: dict, a: float, b: float, x: int, y: int, scale
 
 
 # ------------------------------------------------------------------ screen effects (final pass)
+def _since(a: float) -> str:
+    """Seconds since an effect started, clamped to 0..2. Every exp() below uses this, so a late effect can
+    never turn into exp(+1000) = infinity before it starts; 0 x infinity is NaN and FFmpeg's scale filter
+    then refuses to size the frame (v4.3 bug on punches after ~20 s)."""
+    return f"clip(t-{a:.3f},0,2)"
+
+
+def expression_ok(expr: str, duration: float, step: float = 0.05) -> bool:
+    """Evaluates one FFmpeg time expression in Python over the whole video and says whether it stays finite.
+    Used by the tests and by the render guard before a filter reaches FFmpeg."""
+    import math
+    import re as _re
+    py = expr.replace("PI", "math.pi")
+    py = _re.sub(r"\bbetween\(", "_between(", py)
+    py = _re.sub(r"\bclip\(", "_clip(", py)
+    py = _re.sub(r"\b(exp|sin|cos|pow|trunc)\(", lambda m: {"exp": "_exp(", "sin": "math.sin(", "cos": "math.cos(",
+                                                         "pow": "math.pow(", "trunc": "math.trunc("}[m.group(1)], py)
+    env = {"math": math, "_between": lambda x, lo, hi: 1.0 if lo <= x <= hi else 0.0,
+           "_clip": lambda x, lo, hi: min(max(x, lo), hi), "abs": abs,
+           "_exp": lambda x: math.exp(x) if x < 700 else math.inf}
+    n = int(duration / step) + 2
+    for i in range(n):
+        env["t"] = i * step
+        try:
+            v = eval(py, env)  # noqa: S307 - our own generated formula, never user text
+        except (OverflowError, ValueError, ZeroDivisionError):
+            return False
+        if not math.isfinite(v):
+            return False
+    return True
+
+
+def _item_parts(it: dict) -> dict:
+    """The formulas one screen effect adds: zoom, x and y shake, flash brightness and plain extra filters."""
+    zoom, sx, sy, flash, extra = [], [], [], [], []
+    k, a, b = it["type"], float(it["start"]), float(it["end"])
+    if k == "punch":
+        # a quick push in on the word, easing back out
+        u = _since(a)
+        zoom.append(f"0.12*between(t,{a:.3f},{a + .7:.3f})*(1-exp(-{u}*38))*exp(-{u}*5)")
+    elif k == "cannon":
+        zoom.append(f"0.06*between(t,{a:.3f},{a + .8:.3f})")
+        amp = f"between(t,{a:.3f},{a + .8:.3f})*exp(-{_since(a)}*4.5)"
+        sx.append(f"26*{amp}*sin(t*97)")
+        sy.append(f"20*{amp}*cos(t*83)")
+        flash.append(f"0.55*between(t,{a:.3f},{a + .3:.3f})*exp(-pow(clip(t-{a + .02:.3f},-1,1)/0.05,2))")
+    elif k == "shake":
+        zoom.append(f"0.04*between(t,{a:.3f},{b:.3f})")
+        amp = f"between(t,{a:.3f},{b:.3f})"
+        sx.append(f"12*{amp}*sin(t*61)")
+        sy.append(f"9*{amp}*cos(t*53)")
+    elif k == "heartbeat":
+        extra.append(f"vignette=angle='PI/4+0.22*abs(sin(PI*1.2*(t-{a:.3f})))':eval=frame:"
+                     f"enable='between(t,{a:.3f},{b:.3f})'")
+        extra.append(f"colorchannelmixer=rr=1.08:gg=0.9:bb=0.9:enable='between(t,{a:.3f},{b:.3f})'")
+    elif k == "flashback":
+        extra.append(f"colorchannelmixer=.757:.308:.076:0:.14:.874:.067:0:.109:.214:.652:0:"
+                     f"enable='between(t,{a:.3f},{b:.3f})'")
+        extra.append(f"vignette=angle=PI/4.5:enable='between(t,{a:.3f},{b:.3f})'")
+        extra.append(f"noise=alls=10:allf=t:enable='between(t,{a:.3f},{b:.3f})'")
+    return {"zoom": zoom, "sx": sx, "sy": sy, "flash": flash, "extra": extra}
+
+
+def safe_screen_items(items: list[dict], duration: float) -> tuple[list[dict], list[dict]]:
+    """Keeps only the screen effects whose formulas stay finite over the whole video, so one bad effect is
+    dropped on its own instead of stopping the render. Returns (kept, dropped)."""
+    kept, dropped = [], []
+    for it in items:
+        try:
+            parts = _item_parts(it)
+        except (KeyError, TypeError, ValueError):
+            dropped.append(it)
+            continue
+        exprs = parts["zoom"] + parts["sx"] + parts["sy"] + parts["flash"]
+        if all(expression_ok(e, duration + 1) for e in exprs):
+            kept.append(it)
+        else:
+            dropped.append(it)
+    return kept, dropped
+
+
 def screen_filter(items: list[dict], W: int, H: int) -> str:
     """FFmpeg filter chain (no labels) for punch-ins, camera shake, flashes, a heartbeat vignette and a
     flashback grade. Empty string when there is nothing to do."""
     zoom, sx, sy, flash, extra = [], [], [], [], []
     for it in items:
-        k, a, b = it["type"], float(it["start"]), float(it["end"])
-        if k == "punch":
-            # a quick push in on the word, easing back out
-            zoom.append(f"0.12*between(t,{a:.3f},{a + .7:.3f})*(1-exp(-(t-{a:.3f})*38))*exp(-(t-{a:.3f})*5)")
-        elif k == "cannon":
-            zoom.append(f"0.06*between(t,{a:.3f},{a + .8:.3f})")
-            amp = f"between(t,{a:.3f},{a + .8:.3f})*exp(-(t-{a:.3f})*4.5)"
-            sx.append(f"26*{amp}*sin(t*97)")
-            sy.append(f"20*{amp}*cos(t*83)")
-            flash.append(f"0.55*exp(-pow((t-{a + .02:.3f})/0.05,2))")
-        elif k == "shake":
-            zoom.append(f"0.04*between(t,{a:.3f},{b:.3f})")
-            amp = f"between(t,{a:.3f},{b:.3f})"
-            sx.append(f"12*{amp}*sin(t*61)")
-            sy.append(f"9*{amp}*cos(t*53)")
-        elif k == "heartbeat":
-            extra.append(f"vignette=angle='PI/4+0.22*abs(sin(PI*1.2*(t-{a:.3f})))':eval=frame:"
-                         f"enable='between(t,{a:.3f},{b:.3f})'")
-            extra.append(f"colorchannelmixer=rr=1.08:gg=0.9:bb=0.9:enable='between(t,{a:.3f},{b:.3f})'")
-        elif k == "flashback":
-            extra.append(f"colorchannelmixer=.757:.308:.076:0:.14:.874:.067:0:.109:.214:.652:0:"
-                         f"enable='between(t,{a:.3f},{b:.3f})'")
-            extra.append(f"vignette=angle=PI/4.5:enable='between(t,{a:.3f},{b:.3f})'")
-            extra.append(f"noise=alls=10:allf=t:enable='between(t,{a:.3f},{b:.3f})'")
+        p = _item_parts(it)
+        zoom += p["zoom"]
+        sx += p["sx"]
+        sy += p["sy"]
+        flash += p["flash"]
+        extra += p["extra"]
     chain = []
     if zoom or sx:
         z = "+".join(zoom) or "0"
