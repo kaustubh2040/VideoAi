@@ -23,6 +23,58 @@ class ImageError(RuntimeError):
     pass
 
 
+class ImagesUsedUp(ImageError):
+    """Cloudflare's free picture allowance for today is used up (it resets at 00:00 UTC, 5:30 AM in India)."""
+
+
+USED_UP_MSG = ("Cloudflare's free picture allowance for today is used up. It resets at 5:30 AM India time "
+               "(00:00 UTC). Nothing else was spent: press AUTO again after that")
+
+
+def _used_up_file() -> Path:
+    from .config import DATA
+    return DATA / "images_used_up.txt"
+
+
+def _utc_day() -> str:
+    import datetime as dt
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+
+
+def mark_used_up():
+    try:
+        _used_up_file().parent.mkdir(exist_ok=True)
+        _used_up_file().write_text(_utc_day(), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def used_up_today() -> bool:
+    try:
+        return _used_up_file().read_text(encoding="utf-8").strip() == _utc_day()
+    except OSError:
+        return False
+
+
+def preflight(cfg, log=print):
+    """v4.4.2: before any AI call is spent on a script, make sure today's pictures can still be made.
+    Costs one tiny 256x256 picture (a few of the 10,000 daily neurons). Raises ImagesUsedUp."""
+    order = cfg["images"].get("order", list(PROVIDERS))
+    if not order or order[0] != "cloudflare" or not cfg["images"].get("preflight", True):
+        return
+    if used_up_today() and len(order) == 1:
+        raise ImagesUsedUp(USED_UP_MSG)
+    try:
+        if _cloudflare(cfg, "a small clay pot on a wooden table, soft daylight", 256, 256, 7, None) is not None:
+            log("  pictures: Cloudflare is available")
+    except ImagesUsedUp:
+        if len(order) == 1:
+            raise
+        log("  ! Cloudflare pictures used up today; the next picture provider will be used")
+    except Exception as exc:  # a network blip is not a reason to stop; the real run will retry
+        log(f"  ! picture check skipped: {str(exc)[:120]}")
+
+
 def _bytes_from_response(r: requests.Response) -> bytes:
     ctype = r.headers.get("content-type", "")
     if ctype.startswith("image/"):
@@ -57,7 +109,8 @@ def _cloudflare(cfg, prompt, w, h, seed, ref: Path | None):
     else:  # flux-1-schnell and other JSON models (square output)
         r = requests.post(url, headers=headers, json={"prompt": prompt, "steps": 8, "seed": seed}, timeout=180)
     if r.status_code == 429:
-        raise ImageError("Cloudflare daily free neurons used up (429)")
+        mark_used_up()
+        raise ImagesUsedUp("Cloudflare daily free neurons used up (429)")
     if r.status_code >= 400:
         raise ImageError(f"Cloudflare HTTP {r.status_code}: {r.text[:300]}")
     return _bytes_from_response(r)
@@ -249,4 +302,7 @@ def generate(cfg, prompt: str, out: Path, ref: Path | None = None, seen_hashes=N
                 time.sleep(3)
     if out.exists():
         return {"provider": "best-effort", "issues": errors[-1:]}
+    if errors and all("used up" in e for e in errors):
+        raise ImagesUsedUp(USED_UP_MSG.replace("Nothing else was spent: press AUTO again after that",
+                                               "The script and finished pictures are kept: resume this topic then"))
     raise ImageError("No image provider worked. Add Cloudflare keys in .env or start ComfyUI.\n" + "\n".join(errors[-6:]))

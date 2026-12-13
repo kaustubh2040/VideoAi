@@ -101,7 +101,8 @@ def test_wikipedia_unreachable_never_raises(monkeypatch, tmp_path):
     assert out["sources"] == [] and "offline" in out["error"]
 
 
-def test_ungrounded_flags_are_still_fixed(monkeypatch):
+def test_ungrounded_check_costs_no_rewrite(monkeypatch):
+    # v4.4.2: back to v4.3 behaviour; an ungrounded check spent extra AI calls for little gain
     cfg = load_config()
     cfg = {**cfg, "quality": {**cfg["quality"], "fact_check": True, "fact_check_rounds": 2, "max_revisions": 0,
                               "min_plan_score": 0}}
@@ -116,7 +117,7 @@ def test_ungrounded_flags_are_still_fixed(monkeypatch):
     monkeypatch.setattr(planner, "tighten", lambda c, d, *a, **k: d)
     monkeypatch.setattr(planner, "load_history", lambda: [])
     planner.build_plan(cfg, {"topic": "x", "format": "myth vs fact"}, log=lambda *_: None)
-    assert fixed and "FACT" in fixed[0]["problems"][0]
+    assert not fixed
 
 
 def test_one_vision_call_marks_the_scene(monkeypatch, tmp_path):

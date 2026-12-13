@@ -314,6 +314,8 @@ def prepare_one(cfg, folder: Path | None = None) -> dict:
     remains recoverable without selecting a replacement topic.
     """
     started = dt.datetime.now()
+    if not (folder is not None and (folder / "prepared_visuals.json").is_file()):
+        images.preflight(cfg, log)  # v4.4.2: no pictures today -> stop before any AI call is spent
     topic = planner.pick_topic(cfg, log) if folder is None else json.loads((folder / "topic.json").read_text(encoding="utf-8"))
     if folder is None:
         folder = new_folder(topic)

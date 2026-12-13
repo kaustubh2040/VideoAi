@@ -679,7 +679,10 @@ def build_plan(cfg, topic: dict, log=print) -> dict:
     best = None  # v4.4: a revision can make a script worse; keep the best version, not the last one
     for i in range(int(qc.get("max_revisions", 2)) + 1):
         data["_word_cap"] = cap
-        problems = validate(data, n, patterns, notes.get("notes", "") if notes.get("grounded") else "")
+        # v4.4.2: English Wikipedia text cannot back Hindi lines word by word; like v4.3, only web-search notes
+        # drive the strict EVIDENCE check (the fact check still checks every claim)
+        problems = validate(data, n, patterns, notes.get("notes", "") if notes.get("grounded")
+                            and notes.get("provider") != "wikipedia" else "")
         review = critique(cfg, data, log, notes.get("notes", ""), recent_titles=patterns.get("titles", []))
         score = float(review.get("score", 0) or 0)
         ads = review.get("ad_safety", "full")
@@ -718,8 +721,9 @@ def build_plan(cfg, topic: dict, log=print) -> dict:
             fc = fact_check(cfg, data, log, topic_text=topic["topic"])
             probs = fact_problems(fc)
             log(f"  {len(fc.get('verdicts', []))} claims checked, {len(probs)} need fixing")
-            # v4.4: flagged claims are fixed even when the check was not grounded (never ship a known doubt)
-            if not probs or (fc.get("skipped") and not fc.get("ungrounded")) or attempt == rounds - 1:
+            # v4.4.2: back to v4.3: an ungrounded check costs no rewrite; a Wikipedia check gets one fix round
+            last = attempt == rounds - 1 or (fc.get("grounding") == "wikipedia" and attempt >= 1)
+            if not probs or fc.get("skipped") or last:
                 break  # the stored result is always a check of the FINAL script
             data = revise(cfg, data, {"problems": probs, "fixes": ["Correct or remove each FACT problem, or frame it "
                                                                    "as legend in the narration itself. If unsure, "

@@ -90,3 +90,19 @@ the studio didn't read, or all repeated earlier videos. Now:
 - Hindi titles are compared word by word correctly when checking for repeats;
 - the Make tab shows how many topics are left in topics.txt and in the reserve;
 - if no topic can be found at all, the message says exactly why, and no longer says a topic was prepared.
+
+## v4.4.2: recovery fixes after a failed AUTO run
+
+A run on Dec 13 spent four minutes and most of the day's free AI calls, then stopped because Cloudflare's free
+pictures for the day were already used up. Comparing it with v4.3.1 showed what v4.4 made worse:
+
+- **Wikipedia research made the script check too strict.** English Wikipedia text can't back Hindi lines word by
+  word, so every version of the script failed the evidence check and was rewritten three times. Back to v4.3: only
+  web-search notes drive that check.
+- **The Wikipedia fact check flagged almost everything** (23 of 25 lines), because it treated anything Wikipedia
+  doesn't mention as wrong. Now only lines that Wikipedia contradicts are flagged, questions are skipped, there is
+  one fix round, and the evidence is short enough for Groq's free tier.
+- **Unverified checks cost rewrites again.** Back to v4.3: a check without web search costs no rewrite.
+- **Pictures are checked first.** Before choosing a topic or spending any AI call, the studio makes one tiny test
+  picture. If Cloudflare's free pictures are used up, it stops at once and says they come back at 5:30 AM India
+  time, and remembers that until then. The self-repair doesn't try to redraw pictures in that case either.

@@ -144,6 +144,9 @@ def regenerate_images(cfg, folder: Path, scene_ids: list[int], log=print) -> lis
     plan = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
     meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
     done = []
+    if images.used_up_today() and cfg["images"].get("order", ["cloudflare"]) == ["cloudflare"]:
+        log("  doctor: no free pictures left today; keeping the current pictures")
+        return done
     for i in scene_ids:
         if not 1 <= i <= len(plan["scenes"]):
             continue

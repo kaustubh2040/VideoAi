@@ -87,18 +87,21 @@ def queries_for(data: dict, topic_text: str = "") -> list[str]:
     return [x for x in q if x][:5]
 
 
-WIKI_FACT_SYS = """You are a strict fact-checker. You get EVIDENCE (Wikipedia article text) and CLAIMS from a
-history video script. Judge every claim ONLY against the evidence, never from memory:
-supported = the evidence states it (names, dates, numbers and who did what all match);
-disputed = the evidence says it is a legend, contested, or gives different versions;
-unsupported = the evidence contradicts it, OR it is a specific number, date, quotation or daily detail
-that the evidence does not contain. A general, true-sounding sentence with no specific detail that the
-evidence is silent about is supported only if nothing in the evidence argues against it."""
+WIKI_FACT_SYS = """You are a careful fact-checker. You get EVIDENCE (Wikipedia article text) and CLAIMS from a
+history video script. Wikipedia is short, so most true details are simply not in it. Judge each claim against
+the evidence:
+supported = the evidence states it, or the evidence is silent and the claim is general storytelling that nothing
+in the evidence argues against;
+disputed = the evidence says it is a legend or contested, or gives different versions;
+unsupported = the evidence CONTRADICTS it (a different date, number, name, place or outcome).
+Never mark a claim unsupported only because the evidence does not mention it. Questions and rhetorical lines
+are supported. Return a short, concrete fix only for unsupported or disputed claims."""
 
 
 def wiki_fact_check(cfg, data: dict, claims: list[str], topic_text: str = "", log=print) -> dict | None:
     """Grounded fact check against Wikipedia. None when no evidence could be fetched."""
     from . import llm
+    claims = [c for c in claims if c and not str(c).strip().endswith("?")]  # questions are not claims
     lang = LANG_CODES.get(str(cfg.get("channel", {}).get("language", "Hindi")).strip().lower(), "en")
     ev = gather(queries_for(data, topic_text), langs=("en", lang) if lang != "en" else ("en",))
     if not ev.get("sources"):
@@ -106,7 +109,7 @@ def wiki_fact_check(cfg, data: dict, claims: list[str], topic_text: str = "", lo
             log(f"  ! Wikipedia evidence unavailable: {ev['error'][:120]}")
         return None
     user = f"""EVIDENCE:
-{ev['text'][:24000]}
+{ev['text'][:10000]}
 
 CLAIMS (script language: {cfg['channel']['language']}):
 {json.dumps(claims, ensure_ascii=False)}
