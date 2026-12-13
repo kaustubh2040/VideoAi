@@ -19,12 +19,13 @@ from pathlib import Path
 WRITER_RULES = """
 YOUTUBE-READY RULES (monetisation, retention, originality):
 - Retention beats: scene 1 states the specific surprising claim; by scene 2-3 open a question the viewer needs
-  answered (the open loop); around the middle add a twist or a second hook ('पर असली कहानी यहाँ से शुरू होती है');
+  answered (the open loop); around the middle the story really turns (something happens that changes what we
+  thought; never announce a twist with a stock line such as 'असली कहानी यहाँ से शुरू होती है' and then move on);
   pay off the hook near the end; the last line either flows back into the first line (so a replay feels seamless)
   or asks one specific question for comments.
 - Value: write "takeaway", the channel's own one-line insight (why this still matters, or what most people get
-  wrong), and SPEAK it word for word as one scene's narration near the end. This is our commentary, not a list
-  of facts read over pictures.
+  wrong), and SPEAK it word for word as one scene's narration near the end, in the narrator's own simple words
+  as the story's last beat, never as a lecture or a moral.
 - Titles: give "title_options", three different honest titles under 60 characters (a question, a bold specific
   claim, a name + stakes). Each must be fully paid off by the video. No ALL CAPS, no emoji spam, no profanity,
   no 'SHOCKING'/'you won't believe'.
@@ -38,6 +39,7 @@ YOUTUBE-READY RULES (monetisation, retention, originality):
   for word from the notes (English is fine), or "" for pure scene-setting with no fact in it. A number, amount,
   currency, clock time or daily habit ('रोज़ सुबह', 'हर रात', 'नौ बजे') with no note behind it is invented:
   cut it. Use the currency, units and titles of that period and place (Vijayanagara: वराह/हूण/पगोडा, not टका).
+  Evidence is a safety net, not a reason to pack the script with figures: keep at most 3 numbers in the whole video.
 - v4.0 NAME THE WITNESS: when the notes name an eyewitness, inscription or chronicle (e.g. Domingo Paes, 1520),
   say it once in the narration ('पुर्तगाली यात्री डोमिंगो पेस के मुताबिक...'): it is our proof and a reason to trust
   the channel. 'A day in the life' / daily routine / '24 hours' stories are allowed ONLY when such a first-hand
@@ -228,7 +230,7 @@ def clean_title_options(plan: dict) -> list[str]:
     return list(dict.fromkeys(opts))[:3]
 
 
-SOFT_PREFIXES = ("VALUE:", "TITLES:", "RETENTION:")
+SOFT_PREFIXES = ("VALUE:", "TITLES:", "RETENTION:", "CLARITY:")
 
 
 def is_soft(problem: str) -> bool:
@@ -440,3 +442,55 @@ def write_report(folder: Path, report: dict) -> Path:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     (up / "title_options.txt").write_text("\n".join(report.get("title_options", [])), encoding="utf-8")
     return path
+
+# ---------------------------------------------------------------- v4.3 clarity (story, not a list of figures)
+# Video 3 (Jahangir's court) read like a fact sheet: 1618, five o'clock, 20 lakh, 12 gaz, 12 elephants,
+# 10 kilo, 5 tonnes... and a "the real story starts here" that led nowhere. The owner found it hard to follow.
+COUNT_WORDS = {"दो", "तीन", "चार", "पाँच", "पांच", "छह", "सात", "आठ", "नौ", "दस", "ग्यारह", "बारह", "तेरह",
+               "चौदह", "पंद्रह", "सोलह", "सत्रह", "अठारह", "उन्नीस", "बीस", "तीस", "चालीस", "पचास", "साठ",
+               "सत्तर", "अस्सी", "नब्बे", "सौ", "हजार", "हज़ार", "लाख", "करोड़", "करोड", "अरब", "टन", "किलो",
+               "गज", "मन", "कोस", "मील"}
+STOCK_TWISTS = ("असली कहानी यहाँ से शुरू होती है", "असली कहानी यहां से शुरू होती है", "पर असली कहानी तो",
+                "but the real story begins")
+MAX_NUMBERS = 3
+
+
+def count_figures(plan: dict) -> int:
+    """Numbers a listener has to hold: digits (one year is free) and amount/measure words."""
+    n, years = 0, 0
+    for s in plan.get("scenes") or []:
+        if not isinstance(s, dict):
+            continue
+        raw = str(s.get("narration") or "").translate(_DEV_DIGITS)
+        for tok in re.findall(r"\d[\d,]*", raw):
+            if re.fullmatch(r"1[0-9]{3}|[5-9][0-9]{2}|20[0-9]{2}", tok):
+                years += 1
+                continue
+            n += 1
+        words = [w.strip(",।.!?…'\"—-") for w in raw.split()]
+        k = 0
+        while k < len(words):  # "बीस लाख" / "पाँच टन" is one figure
+            if words[k] in COUNT_WORDS:
+                n += 1
+                while k + 1 < len(words) and words[k + 1] in COUNT_WORDS:
+                    k += 1
+            k += 1
+    return n + max(0, years - 1)
+
+
+def clarity_problems(plan: dict) -> list[str]:
+    out = []
+    figs = count_figures(plan)
+    if figs > MAX_NUMBERS:
+        # 6 or more figures is a fact sheet, not a story: that one costs a rewrite
+        out.append(f"{'STORY' if figs >= MAX_NUMBERS + 3 else 'CLARITY'}: the script has {figs} numbers; keep the {MAX_NUMBERS} that matter most to the story "
+                   "and say the rest in plain words ('बहुत सारा सोना', 'हाथियों की कतार')")
+    text = " ".join(str(s.get("narration") or "") for s in plan.get("scenes") or [] if isinstance(s, dict))
+    for p in STOCK_TWISTS:
+        if p in text:
+            out.append(f"CLARITY: '{p}' announces a twist; show the turn in the story itself instead")
+            break
+    for i, s in enumerate(plan.get("scenes") or [], 1):
+        if isinstance(s, dict) and len(str(s.get("narration") or "").split()) > 14:
+            out.append(f"CLARITY: scene {i} is too long to follow by ear; split it or say it in fewer words")
+    return out

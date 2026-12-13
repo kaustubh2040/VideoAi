@@ -49,6 +49,10 @@ def _still_part(img, out, seconds, motion, W, H, fps, crf, punch=1.0, amount=0.1
         "pan_left": (f"{1 + a * 0.85:.3f}", f"(iw-iw/zoom)*(1-{ease})", "ih/2-(ih/zoom/2)"),
         "pan_right": (f"{1 + a * 0.85:.3f}", f"(iw-iw/zoom)*{ease}", "ih/2-(ih/zoom/2)"),
         "pan_up": (f"{1 + a * 0.85:.3f}", "iw/2-(iw/zoom/2)", f"(ih-ih/zoom)*(1-{ease})"),
+        # v4.3: more camera moves so consecutive shots do not all drift the same way
+        "pan_down": (f"{1 + a * 0.85:.3f}", "iw/2-(iw/zoom/2)", f"(ih-ih/zoom)*{ease}"),
+        "drift_left": (f"1+{a}*{ease}", f"(iw-iw/zoom)*(0.5+0.4*{ease})", "(ih-ih/zoom)*0.45"),
+        "drift_right": (f"1+{a}*{ease}", f"(iw-iw/zoom)*(0.5-0.4*{ease})", "(ih-ih/zoom)*0.45"),
     }
     z, x, y = exprs.get(motion, exprs["zoom_in"])
     # punch > 1: a tighter "second camera" crop on the upper-centre, where prompts place the subject
@@ -61,7 +65,8 @@ def _still_part(img, out, seconds, motion, W, H, fps, crf, punch=1.0, amount=0.1
 
 
 OTHER_MOTION = {"zoom_in": "pan_up", "zoom_out": "zoom_in", "pan_left": "zoom_in",
-                "pan_right": "zoom_out", "pan_up": "zoom_out"}
+                "pan_right": "zoom_out", "pan_up": "zoom_out", "pan_down": "zoom_in",
+                "drift_left": "zoom_out", "drift_right": "zoom_in"}
 
 
 def _part(img, out, seconds, motion, W, H, fps, crf, punch, amount, opening, fx, mc, seed):
@@ -453,9 +458,13 @@ def render_clips(folder: Path, scenes: list[dict], rc: dict, workers: int = 3,
         if shot["kind"] != "image":
             continue
         masked = not (mc or {}).get("ignore_saved_masks", False) and living.has_masks(Path(shot["src"]))
+        try:
+            sharp = shot_director.sharpness_check(Path(shot["src"]))
+        except Exception:
+            sharp = None
         shot["shots"] = shot_director.plan_shots(length, shot["audio"].get("words", []), shot.get("intel"),
                                                  shot.get("motion", "zoom_in"), masked=masked, cfg=shot_cfg,
-                                                 opening=(i == 0))
+                                                 opening=(i == 0), sharp=sharp)
 
     def one(job):
         i, shot, length, dest = job
@@ -542,6 +551,13 @@ def assemble(folder: Path, scenes: list[dict], hook: str, rc: dict, music: Path 
     # v4.1: colour grade of the edit template, then weather/atmosphere overlays, then all text
     vchain, vlabel = [], "[0:v]"
     next_in = 2 + bool(music) + bool(fx_bed)
+    screen = (effects or {}).get("screen") or []
+    if screen:  # v4.3: push-ins, camera shake, flashes, heartbeat and flashback on the picture itself
+        from . import asset_library
+        sf = asset_library.screen_filter(screen, int(rc["width"]), int(rc["height"]))
+        if sf:
+            vchain.append(f"{vlabel}{sf}[sc]")
+            vlabel = "[sc]"
     grade = (effects or {}).get("grade", "")
     if grade:
         vchain.append(f"{vlabel}{grade}[g]")

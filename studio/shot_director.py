@@ -19,7 +19,12 @@ from pathlib import Path
 
 PAUSE = re.compile(r"[,;:!?।.…—-]$")
 OPPOSITE = {"zoom_in": "zoom_out", "zoom_out": "zoom_in", "pan_left": "pan_right",
-            "pan_right": "pan_left", "pan_up": "zoom_in"}
+            "pan_right": "pan_left", "pan_up": "pan_down", "pan_down": "zoom_in",
+            "drift_left": "drift_right", "drift_right": "drift_left"}
+# v4.3: close-ups alternate between these moves so two shots in a row never move the same way
+CLOSE_MOVES = ("zoom_in", "drift_left", "zoom_out", "drift_right", "pan_down")
+# v4.3: shot counts by scene length (a human editor cuts every 1.5 to 3 seconds in a Short)
+PARTS_AT = ((6.0, 4), (4.2, 3), (2.3, 2))
 
 
 def crop_for(box: list[float], *, min_size: float = 0.52, max_size: float = 0.84, pad: float = 1.45,
@@ -66,18 +71,35 @@ def cut_points(words: list[dict], length: float, parts: int, min_shot: float = 1
     return sorted(cuts)
 
 
-def plan_shots(length: float, words: list[dict], intel: dict | None, motion: str = "zoom_in", *,
-               masked: bool = False, cfg: dict | None = None, opening: bool = False) -> list[dict]:
-    """Return [{'start','dur','crop' (None = full frame),'motion','label'}] covering exactly `length`."""
+def shot_count(length: float, cfg: dict | None = None) -> int:
     sc = (cfg or {}).get("shots", {})
-    if masked or not sc.get("enabled", True) or not intel:
+    if str(sc.get("pace", "live")).lower() == "classic":  # v4.2 pace, kept for anyone who prefers it
+        split_at = float(sc.get("split_seconds", 3.0))
+        three_at = float(sc.get("three_shot_seconds", 5.4))
+        return 1 if length < split_at else (3 if length >= three_at else 2)
+    for at, n in PARTS_AT:
+        if length >= at:
+            return n
+    return 1
+
+
+def plan_shots(length: float, words: list[dict], intel: dict | None, motion: str = "zoom_in", *,
+               masked: bool = False, cfg: dict | None = None, opening: bool = False,
+               sharp=None) -> list[dict]:
+    """Return [{'start','dur','crop' (None = full frame),'motion','label'}] covering exactly `length`.
+
+    v4.3: more cuts (2 shots from 2.3 s, 3 from 4.2 s, 4 from 6 s), a gentle reframe of the whole
+    picture when the picture has no detail worth a close-up, and `sharp(crop) -> bool` drops a
+    close-up that would land on a blurry part of the picture (bokeh, a soft background)."""
+    sc = (cfg or {}).get("shots", {})
+    if masked or not sc.get("enabled", True):
         return [{"start": 0.0, "dur": length, "crop": None, "motion": motion, "label": "full"}]
-    split_at = float(sc.get("split_seconds", 3.0))
-    three_at = float(sc.get("three_shot_seconds", 5.4))
+    intel = intel or {}
     max_zoom = float(sc.get("max_zoom", 1.9))  # 1/0.52
     min_size = max(0.4, 1 / max_zoom)
-    parts = 1 if length < split_at else (3 if length >= three_at else 2)
-    cuts = cut_points(words, length, parts)
+    min_shot = float(sc.get("min_shot", 1.1))
+    parts = shot_count(length, cfg)
+    cuts = cut_points(words, length, parts, min_shot=min_shot)
     parts = len(cuts) + 1
     if parts == 1:
         return [{"start": 0.0, "dur": length, "crop": None, "motion": motion, "label": "full"}]
@@ -99,9 +121,28 @@ def plan_shots(length: float, words: list[dict], intel: dict | None, motion: str
             continue
         if any(_iou(c, u[0]) > 0.6 for u in useful):
             continue
+        if sharp is not None and not _safe_call(sharp, c):
+            continue  # v4.3: a close-up on a blurry patch reads as a mistake
         useful.append((c, label))
+    # v4.3: a mild reframe (78% of the frame, still sharp) keeps the edit moving when the picture
+    # has no detail worth a tight close-up; it sits where the subject or the upper third is.
+    if len(useful) < parts - 1:
+        anchor = (intel.get("subject") or {}).get("box") or [0.3, 0.2, 0.7, 0.55]
+        cx = (anchor[0] + anchor[2]) / 2
+        cy = (anchor[1] + anchor[3]) / 2
+        for size, label in ((0.78, "reframe"), (0.70, "medium")):
+            left = min(max(0.0, cx - size / 2), 1 - size)
+            top = min(max(0.0, cy - size / 2), 1 - size)
+            c = [round(left, 4), round(top, 4), round(left + size, 4), round(top + size, 4)]
+            if any(_iou(c, u[0]) > 0.75 for u in useful):
+                continue
+            if sharp is not None and not _safe_call(sharp, c):
+                continue
+            useful.append((c, label))
+            if len(useful) >= parts - 1:
+                break
     if not useful:
-        # Nothing worth a close-up: keep one continuous shot instead of a random punch-in.
+        # Nothing sharp enough for a second framing: keep one continuous shot.
         return [{"start": 0.0, "dur": length, "crop": None, "motion": motion, "label": "full"}]
     framing: list[tuple[list[float] | None, str]] = [(None, "full")]
     if opening:
@@ -122,10 +163,37 @@ def plan_shots(length: float, words: list[dict], intel: dict | None, motion: str
     shots = []
     for k, (crop, label) in enumerate(framing):
         mv = motion if k == 0 else (OPPOSITE.get(motion, "zoom_in") if crop is None else
-                                     ("zoom_in" if k % 2 else "zoom_out"))
+                                     CLOSE_MOVES[(k + len(str(label))) % len(CLOSE_MOVES)])
+        if k and shots and mv == shots[-1]["motion"]:
+            mv = CLOSE_MOVES[(CLOSE_MOVES.index(mv) + 1) % len(CLOSE_MOVES)] if mv in CLOSE_MOVES else "zoom_in"
         shots.append({"start": round(edges[k], 4), "dur": round(edges[k + 1] - edges[k], 4),
                       "crop": crop, "motion": mv, "label": label})
     return shots
+
+
+def _safe_call(fn, crop) -> bool:
+    try:
+        return bool(fn(crop))
+    except Exception:  # a failed check must not drop the shot plan
+        return True
+
+
+def sharpness_check(src: Path, ratio: float = 0.42):
+    """v4.3: returns sharp(crop) -> bool. A crop passes when its fine detail (variance of the
+    Laplacian) is at least `ratio` of the whole picture's, so a punch-in never lands on bokeh."""
+    import numpy as np
+    from PIL import Image
+    with Image.open(src) as im:
+        g = np.asarray(im.convert("L").resize((360, 640)), dtype=np.float32)
+    lap = np.abs(4 * g[1:-1, 1:-1] - g[:-2, 1:-1] - g[2:, 1:-1] - g[1:-1, :-2] - g[1:-1, 2:])
+    full = float(lap.var()) + 1e-6
+    h, w = lap.shape
+
+    def sharp(crop):
+        x0, y0, x1, y1 = (int(crop[0] * w), int(crop[1] * h), int(crop[2] * w), int(crop[3] * h))
+        part = lap[y0:max(y0 + 2, y1), x0:max(x0 + 2, x1)]
+        return part.size == 0 or float(part.var()) >= ratio * full
+    return sharp
 
 
 def crop_image(src: Path, crop: list[float], dest: Path) -> Path:

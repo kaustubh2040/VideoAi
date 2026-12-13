@@ -85,7 +85,8 @@ synth_music = true
 min_seconds = 25
 max_seconds = 50
 max_speech_speedup = 1.16    # preserve voice; if faster needed, fail QA instead of distorting audio
-min_plan_score = 8.0                   # self-critique score out of 10 before images are spent
+min_plan_score = 8.0                   # script score: self-critique out of 10 before images are spent
+min_edit_score = 7.0                   # v4.3 edit score: shot pace, camera moves, effects, sound (a warning only)
 max_revisions = 2
 max_attempts_per_video = 2
 fact_check = true                      # second search-grounded pass that verifies every claim
@@ -160,8 +161,10 @@ max_items = 20
 # v3.8: shot director cuts one picture into wide -> subject close-up -> detail, on word boundaries
 [shots]
 enabled = true
-split_seconds = 3.0           # a picture on screen longer than this gets a meaningful close-up cut
-three_shot_seconds = 5.4      # longer than this: up to three set-ups
+pace = "live"                 # v4.3: 2 shots from 2.3 s, 3 from 4.2 s, 4 from 6 s; "classic" = v4.2 pace
+min_shot = 1.1                # no shot shorter than this (seconds)
+split_seconds = 3.0           # classic pace only: a picture longer than this gets a close-up cut
+three_shot_seconds = 5.4      # classic pace only: longer than this gets up to three set-ups
 max_zoom = 1.9                # tighter crops would look soft from an 896x1600 source
 
 # v3.8: free Gemini Flash-Lite vision marks subject, faces, text-safe zone and moving parts (1 call/image)
@@ -195,3 +198,9 @@ enabled = true
 min_effects = 3      # every video gets at least this many
 max_graphics = 3     # maps / clocks / timelines per video
 max_weather = 4      # scenes with a weather or atmosphere layer
+# v4.3: 20 reusable assets placed on their trigger words (counter, calendar, hourglass, scales,
+# scroll, seal, crown, ship, army, magnifier, prison bars, quill, temple bell, myth/truth stamp,
+# coins, petals, arrows, sword slash, cannon blast, heartbeat). Each at most once per video.
+max_assets = 5
+edit_moves = true    # quick push-ins on the words where the story turns, and one flashback grade
+max_punches = 4

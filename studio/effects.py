@@ -29,7 +29,7 @@ import json
 import re
 from pathlib import Path
 
-from . import explainer, fx_graphics, gazetteer, particles
+from . import asset_library, explainer, fx_graphics, gazetteer, particles
 
 FILENAME = "effects_plan.json"
 GRAPHICS = ("map", "route", "clock", "timelapse", "timeline")
@@ -61,6 +61,11 @@ FIGURATIVE = re.compile(r"(बिजली\s*(?:बनकर|की तरह|�
                         r"आग\s*बबूला|दिल में आग|आग लगा दी .*?(?:मन|दिल)|पेट की आग|धूल चटा|धूल में मिला)")
 MOVE = re.compile(r"(से\s.*?(?:तक|की ओर|की तरफ़|की तरफ)|भेजा|भेजे|रवाना|निकल(?:ा|े|ी)|पहुँच|पहुंच|यात्रा|सफ़र|सफर|"
                   r"कूच|चढ़ाई|लौट)")
+# v4.3 edit moves (not counted as effects): a quick push-in on a turn of the story, a flashback grade
+PUNCH_RE = re.compile(r"(?:^|\s)(लेकिन|मगर|अचानक|तभी|फिर भी|हैरानी|सिर्फ़|सिर्फ|पहली बार|आख़िरकार|आखिरकार)(?=\s|,|$)")
+FLASHBACK_RE = re.compile(r"(सदियों पहले|बरसों पहले|सालों पहले|बहुत पहले|बचपन|याद (?:आया|आई|आए|किया|करते)|पुराने दिन)")
+SETTLE = 0.4  # a graphic waits until the transition into its scene has finished
+
 YEAR_RE = re.compile(r"(?<!\d)(1[0-9]{3}|[5-9][0-9]{2}|20[0-2][0-9])(?!\d)")
 
 # atmosphere that fits a picture (used only to reach the minimum when the story has few triggers)
@@ -208,6 +213,10 @@ def plan(plan_doc: dict, scenes: list[dict], template: dict | None, *, cfg: dict
             y = int(ys[0])
             cands.append({"type": "timeline", "scene": i + 1, "score": 2.2, "year": y, "label": ys[0],
                           "others": all_years, "anchor": ys[0], "at": s0 + _word_time(words, ys[0], 0.25)})
+        if not last or dur > 3.2:
+            for ac in asset_library.detect(text, ps.get("image_prompt", "")):
+                at = s0 + _word_time(words, ac["anchor"], 0.3)
+                cands.append({**ac, "type": "asset", "scene": i + 1, "at": at})
         for effect, sc, anchor in detect_weather(text, ps.get("image_prompt", ""), ps.get("fx")):
             cands.append({"type": effect, "scene": i + 1, "score": sc, "anchor": anchor,
                           "at": s0 + (_word_time(words, anchor, 0.3) if anchor else 0.3)})
@@ -215,12 +224,38 @@ def plan(plan_doc: dict, scenes: list[dict], template: dict | None, *, cfg: dict
     for c in cands:
         if prefer_maps and c["type"] in ("map", "route"):
             c["score"] += 0.8
+    max_assets = int(ec.get("max_assets", 5))
     chosen, used_graphic_scenes, weather_scenes = [], set(), set()
     busy: list[tuple[float, float]] = []
+    fx_busy: list[tuple[float, float]] = []  # particle overlays and screen effects of assets
     seen_kinds: dict[str, int] = {}
+    used_assets: set[str] = set()
     for c in sorted(cands, key=lambda c: (-c["score"], c["scene"])):
         i = c["scene"] - 1
         s0, s1 = offsets[i], offsets[i] + float(scenes[i]["audio"]["duration"])
+        settle = s0 + (SETTLE if i else 0.1)
+        if c["type"] == "asset":
+            if c["asset"] in used_assets or len(used_assets) >= max_assets:
+                continue
+            secs = float(asset_library.ASSETS[c["asset"]]["secs"])
+            if c["kind"] == asset_library.ICON:
+                if c["scene"] in used_graphic_scenes or c["scene"] in avoid_scenes:
+                    continue
+                a = max(c["at"] - 0.1, settle, hook_end + 0.15)
+                b = min(a + secs, s1 + 0.6 if c["scene"] < len(scenes) else s1 - 0.06, total - 0.3)
+                if b - a < 1.6 or any(not (b <= x0 or a >= x1) for x0, x1 in busy):
+                    continue
+                busy.append((a, b))
+                used_graphic_scenes.add(c["scene"])
+            else:
+                a = max(c["at"] - 0.05, 0.3)
+                b = min(a + secs, total - 0.2)
+                if b - a < 0.8 or any(not (b <= x0 - 0.5 or a >= x1 + 0.5) for x0, x1 in fx_busy):
+                    continue
+                fx_busy.append((a, b))
+            used_assets.add(c["asset"])
+            chosen.append({**c, "start": round(a, 3), "end": round(b, 3)})
+            continue
         if c["type"] in GRAPHICS:
             if len(used_graphic_scenes) >= max_graphics or c["scene"] in used_graphic_scenes \
                     or c["scene"] in avoid_scenes:
@@ -234,7 +269,7 @@ def plan(plan_doc: dict, scenes: list[dict], template: dict | None, *, cfg: dict
             if seen_kinds.get(group, 0) >= (2 if group == "map" else 1):
                 continue
             want = {"map": 3.0, "route": 3.6, "clock": 2.7, "timelapse": 2.9, "timeline": 2.7}[c["type"]]
-            a = max(c["at"] - 0.1, s0 + 0.1, hook_end + 0.15)
+            a = max(c["at"] - 0.1, settle, hook_end + 0.15)
             limit = s1 - 0.06
             nxt_has_beat = any(b.get("type") in big_beats for b in beats.get(str(c["scene"] + 1), []))
             if c["scene"] < len(scenes) and not nxt_has_beat:
@@ -271,7 +306,43 @@ def plan(plan_doc: dict, scenes: list[dict], template: dict | None, *, cfg: dict
             chosen.append({"type": pick, "scene": i + 1, "score": 0.5, "anchor": "", "at": s0,
                            "start": round(s0, 3), "end": round(s1, 3), "filler": True})
     chosen.sort(key=lambda c: c["start"])
-    return {"items": chosen, "min_ok": len(chosen) >= min_effects, "total": round(total, 3)}
+    return {"items": chosen, "moves": edit_moves(pscenes, scenes, offsets, total, chosen, cfg),
+            "min_ok": len(chosen) >= min_effects, "total": round(total, 3)}
+
+
+def edit_moves(pscenes: list[dict], scenes: list[dict], offsets: list[float], total: float, chosen: list[dict],
+               cfg: dict | None = None) -> list[dict]:
+    """v4.3: quick push-ins on the words where the story turns, and one flashback grade.
+
+    They make the picture react to the story the way a human editor cuts on a word. At most
+    `max_punches` (4) push-ins, at least 4 s apart, never inside a cannon shake."""
+    ec = (cfg or {}).get("effects", {})
+    if not ec.get("edit_moves", True):
+        return []
+    max_p = int(ec.get("max_punches", 4))
+    blocked = [(float(c["start"]) - 0.6, float(c["end"]) + 0.3) for c in chosen if c.get("asset") == "cannon"]
+    moves, last = [], -9.0
+    for i, ps in enumerate(pscenes[:len(scenes)]):
+        text = _scene_text(ps)
+        words = _words(scenes[i])
+        s0 = offsets[i]
+        dur = float(scenes[i]["audio"]["duration"])
+        m = PUNCH_RE.search(text)
+        cnt = asset_library.parse_count(text)
+        anchor = m.group(1) if m else (cnt["anchor"] if cnt else "")
+        if anchor and sum(mv["type"] == "punch" for mv in moves) < max_p:
+            at = s0 + _word_time(words, anchor.split()[0], -1)
+            if at >= s0 + 0.35 and at - last >= 4.0 and at < total - 0.8 \
+                    and not any(x0 <= at <= x1 for x0, x1 in blocked):
+                moves.append({"type": "punch", "scene": i + 1, "start": round(at, 3), "end": round(at + 0.7, 3),
+                              "anchor": anchor})
+                last = at
+        fb = FLASHBACK_RE.search(text)
+        if fb and not any(mv["type"] == "flashback" for mv in moves) and i:
+            a = s0 + 0.05
+            moves.append({"type": "flashback", "scene": i + 1, "start": round(a, 3),
+                          "end": round(min(s0 + dur, a + 3.6), 3), "anchor": fb.group(1)})
+    return moves
 
 
 def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | None, rc: dict, synth: dict, *,
@@ -280,7 +351,7 @@ def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | Non
     """Decide + render: ASS events, overlay clips, sound cues. Never raises (returns empty on failure)."""
     folder = Path(folder)
     W, H, fps = int(rc.get("width", 1080)), int(rc.get("height", 1920)), int(rc.get("fps", 30))
-    sig = hashlib.sha1(json.dumps([[s.get("narration", "") for s in plan_doc.get("scenes", [])],
+    sig = hashlib.sha1(json.dumps(["v4.3", [s.get("narration", "") for s in plan_doc.get("scenes", [])],
                                    [round(float(s["audio"]["duration"]), 3) for s in scenes],
                                    (template or {}).get("name"), sorted(avoid_scenes),
                                    (cfg or {}).get("effects", {})], ensure_ascii=False, default=str).encode()).hexdigest()[:16]
@@ -313,9 +384,37 @@ def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | Non
                 c.update({"dur": float(dur), "loop": loop, "fade": fade})
             cues.append(c)
 
+    screen: list[dict] = []
     for it in decided["items"]:
         kind, a, b = it["type"], float(it["start"]), float(it["end"])
         try:
+            if kind == "asset":
+                aid = it["asset"]
+                for name, off, gain in asset_library.ASSETS[aid]["sounds"]:
+                    cue(name, a + off, gain)
+                if it["kind"] == asset_library.ICON:
+                    graphics.append(it)
+                elif it["kind"] == asset_library.OVERLAY:
+                    seed = int(hashlib.sha1(f"{folder.name}{it['scene']}{aid}".encode()).hexdigest()[:6], 16)
+                    length = round(b - a + 0.2, 2)
+                    out = fx_dir / f"scene{it['scene']:02d}_{aid}_{seed % 10000}_{int(length * 100)}.mov"
+                    fx_dir.mkdir(exist_ok=True)
+                    particles.render(aid, length, out, fps=fps, seed=seed)
+                    overlays.append({"path": str(out), "start": a, "end": b, "effect": aid})
+                else:
+                    screen.append({"type": aid, "start": a, "end": b})
+                    if aid == "cannon" and not any(o.get("type") == "smoke" and o.get("scene") == it["scene"]
+                                                   for o in decided["items"]):
+                        seed = int(hashlib.sha1(f"{folder.name}{it['scene']}smoke".encode()).hexdigest()[:6], 16)
+                        length = round(min(3.0, b - a + 1.2), 2)
+                        out = fx_dir / f"scene{it['scene']:02d}_cannon_smoke_{seed % 10000}_{int(length * 100)}.mov"
+                        fx_dir.mkdir(exist_ok=True)
+                        particles.render("smoke", length, out, fps=fps, seed=seed)
+                        overlays.append({"path": str(out), "start": a + 0.05, "end": a + 0.05 + length - 0.2,
+                                         "effect": "smoke"})
+                shown.append({"type": aid, "group": "asset", "kind": it["kind"], "scene": it["scene"], "start": a,
+                              "end": b, "label": it.get("label") or it.get("anchor", ""), "filler": False})
+                continue
             if kind in ("map", "route"):
                 fx_graphics.map_events(cv, a, b, it["places"], route=(kind == "route"))
                 cue("paper", a, -16)
@@ -372,9 +471,17 @@ def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | Non
                           "filler": bool(it.get("filler"))})
         except Exception as exc:  # one effect must never stop the video
             log(f"  ! effect {kind} in scene {it.get('scene')} skipped: {str(exc)[:140]}")
-    graphic_scenes = {s["scene"] for s in shown if s["type"] in GRAPHICS}
-    log(f"  effects: {len(shown)} ({', '.join(s['type'] for s in shown) or 'none'})")
-    return {"ass": [], "graphics": graphics, "overlays": overlays, "cues": cues, "shown": shown,
+    for mv in decided.get("moves") or []:
+        screen.append({"type": mv["type"], "start": float(mv["start"]), "end": float(mv["end"])})
+        if mv["type"] == "punch":
+            cue("punch", float(mv["start"]) - 0.02, -24)
+        elif mv["type"] == "flashback":
+            cue("rewind", float(mv["start"]), -16)
+    graphic_scenes = {s["scene"] for s in shown if s["type"] in GRAPHICS or s.get("kind") == asset_library.ICON}
+    log(f"  effects: {len(shown)} ({', '.join(s['type'] for s in shown) or 'none'})"
+        + (f"; edit moves: {len(decided.get('moves') or [])}" if decided.get("moves") else ""))
+    return {"ass": [], "graphics": graphics, "overlays": overlays, "cues": cues, "shown": shown, "screen": screen,
+            "moves": decided.get("moves") or [],
             "graphic_scenes": sorted(graphic_scenes), "min_ok": len(shown) >= int((cfg or {}).get("effects", {}).get("min_effects", 3))}
 
 
@@ -430,12 +537,25 @@ def graphic_events(fx: dict | None, scenes: list[dict], rc: dict, log=print) -> 
                 else:
                     fx_graphics.clock_events(cv, a, b, spin_hours=it["hours"], label=label, centre=centre, radius=Rs)
                 it["placed"] = [x, y, ws, hs]
+            elif kind == "asset":
+                w, h = asset_library.box(cv, it)
+                for scale in (1.0, 0.85, 0.72):
+                    ws, hs = round(w * scale), round(h * scale)
+                    x, y, cost = layout.best_spot(W, H, ws, hs, boxes)
+                    if layout.face_cover(x, y, ws, hs, W, H, boxes) < 0.04:
+                        break
+                asset_library.draw(cv, it, a, b, x, y, scale)
+                it["placed"] = [x, y, ws, hs]
+                it["covers_face"] = layout.face_cover(x, y, ws, hs, W, H, boxes) >= 0.04
             elif kind == "timeline":
                 above, below = round(fx_graphics.TIMELINE_ABOVE * z), round(fx_graphics.TIMELINE_BELOW * z)
                 x, y, cost = layout.best_spot(W, H, W - round(120 * z), above + below, boxes, centre_only=True)
                 fx_graphics.timeline_events(cv, a, b, int(it["year"]), it.get("label", ""),
                                             other_years=it.get("others"), line_y=y + above)
                 it["placed"] = [x, y, W - round(120 * z), above + below]
+            if it.get("placed") and "covers_face" not in it:
+                px, py, pw, ph = it["placed"]
+                it["covers_face"] = layout.face_cover(px, py, pw, ph, W, H, boxes) >= 0.04
         except Exception as exc:  # one graphic must never stop the video
             log(f"  ! {kind} graphic skipped: {str(exc)[:140]}")
     return cv.lines

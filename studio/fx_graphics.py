@@ -75,7 +75,7 @@ def _card(cv: Canvas, a: float, b: float, x: int, y: int, w: int, h: int):
 
 
 MAP_SIZE = 0.40    # v4.2: a small inset map (share of the screen width)
-CLOCK_R = 112     # clock radius in px at 1920 high
+CLOCK_R = 150     # clock radius in px at 1920 high (v4.3: was 112, too small on a phone)
 
 
 def map_size(W: int) -> int:
@@ -238,7 +238,7 @@ def clock_events(cv: Canvas, a: float, b: float, *, hour: float | None = None, m
         t += step
     if label:
         lab = _safe(label, 30)
-        fs = round(max(56, 70 * z) * cv.z) if cv.z else 56
+        fs = round(max(64 * cv.z, R * 0.54))  # v4.3: label grows with the clock
         tw = text_width(lab, fs) + 60 * cv.z
         lx = max(30 * cv.z, min(W - 30 * cv.z - tw, cx - tw / 2))
         cv.panel(a + .3, b, round(lx), round(cy + R + 18 * cv.z), round(tw), round(fs * 1.4), alpha="&H40&",
@@ -250,8 +250,9 @@ def clock_events(cv: Canvas, a: float, b: float, *, hour: float | None = None, m
 def clock_box(cv: Canvas, label: str = "") -> tuple[int, int]:
     """Width and height of the clock with its label, for layout."""
     R = round(CLOCK_R * cv.z)
-    w = max(2 * R, (text_width(_safe(label, 30), 52 * cv.z) + 60 * cv.z) if label else 0)
-    return round(w + 20 * cv.z), round(2 * R + (100 * cv.z if label else 0) + 20 * cv.z)
+    fs = max(64 * cv.z, R * 0.54)
+    w = max(2 * R, (text_width(_safe(label, 30), fs) + 60 * cv.z) if label else 0)
+    return round(w + 20 * cv.z), round(2 * R + (fs * 1.4 + 30 * cv.z if label else 0) + 20 * cv.z)
 
 
 TIMELINE_ABOVE, TIMELINE_BELOW = 190, 64   # px (at 1920 high) above and below the line

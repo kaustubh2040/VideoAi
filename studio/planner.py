@@ -135,6 +135,20 @@ Hindi must be natural and grammatical (e.g. 'लाचित का जल-ज�
 Use visual='stock' only for scenes a real modern stock clip shows honestly (landscapes, nature, a fort as it
 stands today, sky, water, a city); otherwise visual='ai'. Return valid JSON only."""
 PLAN_SYS += youtube_ready.WRITER_RULES
+# v4.3: back to the storytelling style. The v4.0 rules made the writer stack checked figures one after another
+# (video 3: 1618, 5 o'clock, 20 lakh, 12 gaz, 12 elephants, 10 kilo, 5 tonnes) and it was hard to follow.
+PLAN_SYS += """
+STORY FIRST (this matters more than any single fact):
+- Tell ONE story, not a list of facts. Pick one person (or one group) who wants something or faces a problem,
+  and let each scene follow from the one before it (then... but... so... and then...). A viewer who hears it once
+  must be able to retell it.
+- Simple spoken Hindi, the way people talk at home (हिंदुस्तानी), not textbook or court language. If an old word
+  is needed (दीवान-ए-ख़ास, फ़रमान, जागीर), explain it in the same sentence in plain words, or use the plain word.
+- At most 3 numbers in the whole video, only the ones that change how the story feels. Say other amounts in
+  words a child understands ('इतना सोना कि...', 'हाथियों की लंबी कतार').
+- At most one new name per scene; call people by one name and keep it the same.
+- Every image matches its sentence, and the story's people stay the same people from scene to scene.
+"""
 
 PLAN_SCHEMA = """{
  "title": "curiosity title under 60 characters, no ALL CAPS, no false promises",
@@ -186,7 +200,10 @@ any scene narration over 12 words, an ending that neither pays off the hook nor 
 a generic opening ('क्या आप जानते हैं', 'आज हम'), grammar mistakes in Hindi (check hook, hook_overlay and the last
 line word by word), any name, title, date or number that is NOT in the research notes (accuracy_risk high), and
 image prompts with anachronisms, wrong geography, statues/idols of the hero, or a visual that does not show
-what the sentence says."""
+what the sentence says.
+v4.3 clarity: score "clarity" low (under 7) when the script is a list of facts instead of one story, has more
+than 3 numbers, uses court/textbook words a 12-year-old would not understand without explanation, or announces a
+twist ('असली कहानी यहाँ से शुरू होती है') that never comes."""
 CRITIC_SYS += youtube_ready.CRITIC_RULES
 
 
@@ -201,7 +218,8 @@ def research(cfg, topic: dict, log=print) -> dict:
 Angle/format: {topic.get('angle', '')} {topic['format']}
 List 10-15 key verified facts (with dates, names, numbers) useful for a 50-second story, then a list of
 disputed/legendary points. Name any eyewitness account, inscription or chronicle behind the key facts (author,
-year), and quote what it actually says for daily habits, amounts and times. Plain text."""
+year), and quote what it actually says for daily habits, amounts and times. Then, in 3-4 lines, the human story:
+who wanted what, what stood in the way, what happened and what changed. Plain text."""
     try:
         text, sources, label = llm.generate(cfg, RESEARCH_SYS, user, want_json=False, search=True, log=log)
         if not isinstance(text, str):
@@ -460,6 +478,7 @@ def validate(data: dict, n_expected: int, patterns: dict | None = None, notes: s
     # v4.0: no invented specifics, folk tales framed, at most one real photo
     issues += youtube_ready.evidence_problems(data, notes)
     issues += youtube_ready.folklore_problems(data)
+    issues += youtube_ready.clarity_problems(data)  # v4.3: a story, not a fact sheet
     return issues
 
 
@@ -535,6 +554,13 @@ def build_plan(cfg, topic: dict, log=print) -> dict:
         log(f"  plan score {score}/10, accuracy risk {review.get('accuracy_risk')}, ads {ads}, "
             f"structure issues {problems or 'none'}")
         hard = [p for p in problems if not youtube_ready.is_soft(p)]
+        try:
+            clarity = float(review.get("clarity", 10) or 10)
+        except (TypeError, ValueError):
+            clarity = 10.0
+        if clarity < 7:  # v4.3: hard to follow by ear is worth one rewrite
+            problems.append(f"STORY: the editor rates clarity {clarity:g}/10; tell it as one simple story")
+            hard = [p for p in problems if not youtube_ready.is_soft(p)]
         if not hard and score >= float(qc.get("min_plan_score", 7.5)) and review.get("accuracy_risk") != "high" \
                 and ads == "full":
             break

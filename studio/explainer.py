@@ -63,7 +63,19 @@ FUNCTION = {"का", "की", "के", "को", "ने", "से", "मे�
 TITLES = set(re.findall(r"[^\s()|?:]+", TITLE_RE.pattern.split("\\s+")[0].replace("((?:", "")))
 
 NOT_NAMES = {"अंग्रेजों", "अंग्रेज़ों", "अंग्रेज", "अंग्रेज़", "सेना", "सैनिक", "लोग", "लोगों", "दुश्मन", "दुश्मनों",
-             "उन्होंने", "वह", "वे", "यह", "संकल्प", "राज्य", "सबसे", "पहले", "बाद", "जब", "फिर", "भी"}
+             "उन्होंने", "वह", "वे", "यह", "संकल्प", "राज्य", "सबसे", "पहले", "बाद", "जब", "फिर", "भी",
+             # v4.3: "सम्राट अपने चित्रकारों" is not a name
+             "अपने", "अपनी", "अपना", "खुद", "ख़ुद", "स्वयं", "हर", "सभी", "सब", "कोई", "कुछ", "बहुत", "बड़े", "बड़ी",
+             "नए", "नई", "पुराने", "दरबार", "महल", "किले", "आदेश", "हुक्म", "बेटे", "बेटी", "बेटा", "पिता", "माँ",
+             "भाई", "पत्नी", "बहन", "दूत", "राजदूत", "खुश", "नाराज़", "नाराज", "हैरान"}
+
+
+def looks_like_name(tok: str) -> bool:
+    """v4.3: a word after a title is part of a name only if it is not a common word or a plural."""
+    t = tok.strip(",।.!?…'\"")
+    if not t or t in FUNCTION or t in NOT_NAMES or (t.isascii() and not t[:1].isupper()):
+        return False
+    return not re.search(r"(ों|ओं|ियों|ाएं|ाएँ)$", t)
 
 GOLD = "&H0030C8FF&"
 WHITE = "&H00FFFFFF&"
@@ -166,14 +178,13 @@ def rule_beats(scene: dict, index: int, n_scenes: int, *, card_ok: bool) -> list
         toks = m.group(1).split() + text[m.end():].split()[:2]
         name = [toks[0]]
         for t in toks[1:4]:
-            t = t.strip(",।.!?…'\"")
-            if t in FUNCTION or t in NOT_NAMES or not t or (t.isascii() and not t[:1].isupper()):
+            if not looks_like_name(t):
                 break
-            name.append(t)
+            name.append(t.strip(",।.!?…'\""))
         while len(name) > 2 and name[1] in TITLES:
             name = name[1:]  # "कमांडर जनरल ह्यू रोज" -> "जनरल ह्यू रोज"
         if len(name) >= 2:
-            add("callout", " ".join(name), name[0], target="subject")
+            add("callout", " ".join(name), name[1], target="subject")
             break
     for m in PLACE_RE.finditer(text):
         if m.group(1) not in FUNCTION and m.group(1) not in NOT_NAMES and len(m.group(1)) > 2:
@@ -430,12 +441,36 @@ def _zone_y(zone: str, H: int, avoid: list[list[float]], faces: list[list[float]
 
 
 def render_beat(cv: Canvas, beat: dict, a: float, b: float, *, zone: str, avoid: list[list[float]],
-                target_box: list[float] | None, faces: list[list[float]] | None = None):
+                target_box: list[float] | None, faces: list[list[float]] | None = None, spot=None):
+    """Draw one beat. `spot(w, h, centre) -> (x, y)` (v4.3, layout.best_spot) puts it in empty space;
+    without it the older top/middle zone rule is used."""
     W, H, z = cv.W, cv.H, cv.z
     kind, txt, sub = beat["type"], _safe(beat["text"], 90), _safe(beat.get("sub", ""), 40)
     y = _zone_y(zone, H, avoid, faces)
     margin = round(64 * z)
-    if kind == "callout" and target_box:
+
+    def place(w, h, centre=False):
+        if spot is not None:
+            px, py = spot(round(w), round(h), centre)
+            return (round((W - w) / 2) if centre else px), py
+        return round((W - w) / 2), y
+
+    if kind == "callout":
+        # v4.3: a name chip in empty space. No ring: a ring on the wrong person (video 3) is worse
+        # than no ring, and a ring over a face hides the face.
+        size = 72
+        tw = text_width(txt, size * z) + 150 * z
+        th = 118 * z
+        x, yy = place(tw, th)
+        cv.panel(a, b, x, yy, tw, th, slide=24)
+        hx, hy = x + 62 * z, yy + th / 2
+        cv.ev(23, a + .1, b, "XPanel", rf"\an7\pos({round(hx)},{round(hy - 14 * z)})\p1\bord0\shad0\1c{GOLD}"
+              rf"\fad(150,200)", circle(15 * z) + r"{\p0}")
+        cv.ev(23, a + .1, b, "XPanel", rf"\an7\pos({round(hx - 26 * z)},{round(hy + 6 * z)})\p1\bord0\shad0\1c{GOLD}"
+              rf"\fad(150,200)", rrect(52 * z, 30 * z, 14 * z) + r"{\p0}")
+        cv.text(a + .15, b, x + 104 * z, yy + th / 2, txt, an=4, extra=rf"\fs{round(size * z)}")
+        return
+    if kind == "callout_ring" and target_box:
         bx0, by0, bx1, by1 = target_box
         cx, cy = (bx0 + bx1) / 2 * W, (by0 + by1) / 2 * H
         r = max(100 * z, min(240 * z, max((bx1 - bx0) * W, (by1 - by0) * H) * 0.8))
@@ -465,8 +500,8 @@ def render_beat(cv: Canvas, beat: dict, a: float, b: float, *, zone: str, avoid:
         big = txt
         size_big = 112 if text_width(big, 112) < W * 0.75 else 84
         w = max(text_width(big, size_big * z), text_width(sub, 52 * z)) + 160 * z
-        x = round((W - w) / 2)
         h = (210 if sub else 160) * z
+        x, y = place(w, h)
         cv.panel(a, b, x, y, w, h)
         icon_x, icon_y = x + 40 * z, y + 40 * z
         if kind == "date":  # calendar chip
@@ -494,7 +529,7 @@ def render_beat(cv: Canvas, beat: dict, a: float, b: float, *, zone: str, avoid:
     if kind == "place":
         size = 80
         w = text_width(txt, size * z) + 160 * z
-        x = round((W - w) / 2)
+        x, y = place(w, 124 * z)
         cv.panel(a + .1, b, x, y, w, 124 * z)
         px, py = x + 56 * z, y + 26 * z
         pin = (f"m 0 {round(52 * z)} b {round(-30 * z)} {round(18 * z)} {round(-26 * z)} {round(-24 * z)} 0 {round(-24 * z)} "
@@ -511,7 +546,7 @@ def render_beat(cv: Canvas, beat: dict, a: float, b: float, *, zone: str, avoid:
         w = max(text_width(l, size * z) for l in lines) + 150 * z
         w = min(w, W - 2 * margin)
         h = (94 * len(lines) + 80) * z
-        x = round((W - w) / 2)
+        x, y = place(w, h)
         cv.panel(a, b, x, y, w, h)
         cv.text(a + .05, b, x + 22 * z, y - 46 * z, "“", "XBig", extra=rf"\fs{round(150 * z)}")
         for k, line in enumerate(lines):
@@ -536,6 +571,7 @@ def render_beat(cv: Canvas, beat: dict, a: float, b: float, *, zone: str, avoid:
             return
         size = 76
         cx = W / 2
+        y = place(W * 0.9, 124 * z, True)[1]
         for k, p in enumerate(parts):
             w = text_width(p, size * z) + 60 * z
             x = cx - 70 * z - w if k == 0 else cx + 70 * z
@@ -551,6 +587,7 @@ def render_beat(cv: Canvas, beat: dict, a: float, b: float, *, zone: str, avoid:
         return
     if kind == "question":
         cx = W / 2
+        y = place(W * 0.8, 270 * z, True)[1]
         cv.text(a, b, cx, y + 60 * z, "?", "XBig", an=5,
                 extra=rf"\fs{round(220 * z)}\alpha&H30&" + "".join(
                     rf"\t({k * 600},{k * 600 + 300},\fscx112\fscy112)\t({k * 600 + 300},{k * 600 + 600},\fscx100\fscy100)"
@@ -563,6 +600,7 @@ def render_beat(cv: Canvas, beat: dict, a: float, b: float, *, zone: str, avoid:
     # keyword
     size = 94 if text_width(txt, 94 * z) < W * 0.82 else 72
     tw = text_width(txt, size * z)
+    y = place(tw + 60 * z, 150 * z, True)[1]
     cy = y + 60 * z
     cv.text(a, b, W / 2, cy, txt, "XKey", an=5,
             extra=rf"\fs{round(size * z)}\blur1.5\fscx70\fscy70\t(0,170,\fscx110\fscy110)\t(170,300,\fscx100\fscy100)")
@@ -579,6 +617,7 @@ def events(beat_plan: dict, scenes: list[dict], rc: dict, *, hook_end: float,
 
     scenes[i] carries 'audio' (duration + words relative to scene), optional 'intel' and 'shots'.
     """
+    from . import layout
     from .shot_director import map_box
     W, H = int(rc.get("width", 1080)), int(rc.get("height", 1920))
     cv = Canvas(W, H)
@@ -628,15 +667,14 @@ def events(beat_plan: dict, scenes: list[dict], rc: dict, *, hook_end: float,
             msub = map_box(subj, crop) if subj else None
             if msub:
                 avoid.append(msub)
-            target = None
-            if beat["type"] == "callout":
-                faces = [m for m in (map_box(f, crop) for f in intel.get("faces", [])) if m]
-                target = faces[0] if (beat.get("target") == "face" and faces) else (msub or (faces[0] if faces else None))
-                if target is None:
-                    beat = {**beat, "type": "keyword"}
             mfaces = [m for m in (map_box(f, crop) for f in intel.get("faces", [])) if m]
-            render_beat(cv, beat, a, b, zone=intel.get("text_zone", "top"), avoid=avoid, target_box=target,
-                        faces=mfaces)
+            boxes = layout.timeline_boxes(scenes, a, b)
+
+            def spot(w, h, centre, _boxes=boxes):
+                x_, y_, _c = layout.best_spot(W, H, w, h, _boxes, centre_only=centre)
+                return x_, y_
+            render_beat(cv, beat, a, b, zone=intel.get("text_zone", "top"), avoid=avoid, target_box=None,
+                        faces=mfaces, spot=spot)
             used.add(i)
             last_end = b
     return styles(rc.get("caption_font", "Nirmala UI"), H), cv.lines, used

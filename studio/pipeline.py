@@ -662,14 +662,15 @@ def _finish(cfg, folder, plan, topic, scenes, scene_meta, credits, audio, t_star
                             effects=fx, plan_scenes=scenes_p)
     for sm, sc in zip(scene_meta, scenes):
         if sc.get("shots"):
-            sm["shots"] = [{"label": x["label"], "seconds": round(x["dur"], 2)} for x in sc["shots"]]
+            sm["shots"] = [{"label": x["label"], "seconds": round(x["dur"], 2), "motion": x.get("motion", "")}
+                           for x in sc["shots"]]
             sm["seconds"] = round(max(x["dur"] for x in sc["shots"]), 2)
         if sc.get("fx_used"):
             sm["fx"] = sc["fx_used"]
 
     create_review_storyboard(folder, scenes, scene_meta)
     log("• Quality checks")
-    qa = quality.check_video(video, plan, cfg, scene_meta)
+    qa = quality.check_video(video, plan, cfg, scene_meta, edit={"fx": fx, "styles": styles})
     meta = build_meta(cfg, plan, credits, music, sound_credits,
                       photo_credits=photo_credits(folder))
     from . import continuity
@@ -684,7 +685,10 @@ def _finish(cfg, folder, plan, topic, scenes, scene_meta, credits, audio, t_star
         meta["edit_template"] = {"name": template["name"], "label": template.get("label", ""),
                                  "transitions": {st: (styles or []).count(st) for st in sorted(set(styles or []))}}
     meta["effects"] = {"count": len(fx.get("shown", [])), "items": fx.get("shown", []),
-                       "minimum_met": bool(fx.get("min_ok"))}
+                       "minimum_met": bool(fx.get("min_ok")),
+                       "assets": [x["type"] for x in fx.get("shown", []) if x.get("group") == "asset"],
+                       "edit_moves": [{"type": m["type"], "at": m["start"]} for m in fx.get("moves") or []]}
+    meta["edit_report"] = qa.get("edit", {})
     meta["visual_director"] = {"enabled": bool(aid_plan.get("enabled") and aid_plan.get("verified")),
                                 "selected": sum(bool(a.get("enabled")) for a in aid_plan.get("aids", [])),
                                 "zero_extra_api_calls": True}

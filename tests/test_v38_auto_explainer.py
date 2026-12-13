@@ -52,7 +52,7 @@ class ShotDirectorTests(unittest.TestCase):
         starts = {round(x["start"], 4) for x in w}
         for s in shots[1:]:
             self.assertIn(round(s["start"], 4), starts)
-            self.assertGreaterEqual(s["dur"], 1.29)
+            self.assertGreaterEqual(s["dur"], 1.09)  # v4.3: shots of 1.1 s or more
         for s in shots:
             if s["crop"]:
                 size = s["crop"][2] - s["crop"][0]
@@ -60,9 +60,14 @@ class ShotDirectorTests(unittest.TestCase):
                 self.assertTrue(0 <= s["crop"][0] and s["crop"][2] <= 1 and s["crop"][3] <= 1)
 
     def test_short_or_masked_scene_stays_one_shot(self):
-        self.assertEqual(len(shot_director.plan_shots(2.4, words_for("एक दो तीन चार"), self.intel)), 1)
+        self.assertEqual(len(shot_director.plan_shots(2.0, words_for("एक दो तीन चार"), self.intel)), 1)
         self.assertEqual(len(shot_director.plan_shots(6.0, words_for(LINES[1]), self.intel, masked=True)), 1)
-        self.assertEqual(len(shot_director.plan_shots(6.0, words_for(LINES[1]), None)), 1)
+        # v4.3: a picture with no scene facts still gets a gentle reframe cut instead of one long hold
+        no_intel = shot_director.plan_shots(6.0, words_for(LINES[1]), None)
+        self.assertGreaterEqual(len(no_intel), 2)
+        for s in no_intel:
+            if s["crop"]:
+                self.assertGreaterEqual(s["crop"][2] - s["crop"][0], 0.69)
 
     def test_map_box_into_crop(self):
         self.assertEqual(shot_director.map_box([0.4, 0.4, 0.6, 0.6], [0.25, 0.25, 0.75, 0.75]),

@@ -105,6 +105,40 @@ EXTRA_SYNTH = {
     "fire_loop": ("anoisesrc=d=10:c=brown:a=0.6,lowpass=f=700,tremolo=f=3.1:d=0.3[r];"
                   "aevalsrc='0.6*lt(random(0),0.0025)*(random(1)*2-1)':d=10:s=48000,"
                   "highpass=f=900,lowpass=f=6000[c];[r][c]amix=inputs=2:normalize=0"),
+    # v4.3 asset library sounds (all synthetic, generated locally)
+    "coin": ("aevalsrc='0.32*(sin(2*PI*3150*t)+0.6*sin(2*PI*4720*t)+0.4*sin(2*PI*6890*t))*exp(-26*t)"
+             "+0.28*gte(t,0.12)*(sin(2*PI*2870*(t-0.12))+0.5*sin(2*PI*5310*(t-0.12)))*exp(-28*(t-0.12))"
+             "+0.24*gte(t,0.23)*(sin(2*PI*3560*(t-0.23))+0.4*sin(2*PI*6120*(t-0.23)))*exp(-30*(t-0.23))"
+             "+0.18*gte(t,0.37)*sin(2*PI*3300*(t-0.37))*exp(-32*(t-0.37))':d=0.9:s=48000"),
+    "shing": ("anoisesrc=d=0.25:c=white:a=0.6,highpass=f=3000,afade=t=out:d=0.25:curve=exp[n];"
+              "aevalsrc='0.28*(sin(2*PI*2200*t)+0.7*sin(2*PI*3310*t)+0.5*sin(2*PI*5050*t))"
+              "*(1-exp(-200*t))*exp(-4*t)':d=1.2:s=48000[r];[n][r]amix=inputs=2:normalize=0"),
+    "bell": ("aevalsrc='0.36*(sin(2*PI*523*t)+0.5*sin(2*PI*1046*t)+0.35*sin(2*PI*1290*t)+0.2*sin(2*PI*2100*t))"
+             "*(1-exp(-90*t))*exp(-1.6*t)':d=2.6:s=48000,aecho=0.6:0.5:180:0.3"),
+    "heartbeat": ("aevalsrc='0.9*sin(2*PI*55*t)*exp(-18*t)+0.7*gte(t,0.24)*sin(2*PI*50*(t-0.24))"
+                  "*exp(-20*(t-0.24))':d=0.8:s=48000,lowpass=f=220"),
+    "stamp": ("aevalsrc='0.9*sin(2*PI*(90*t-30*t*t))*exp(-22*t)':d=0.45:s=48000[a];"
+              "anoisesrc=d=0.08:c=brown:a=0.8,lowpass=f=900,afade=t=out:d=0.08[b];[a][b]amix=inputs=2:normalize=0"),
+    "scratch": ("anoisesrc=d=1.2:c=white:a=0.35,bandpass=f=5000:width_type=o:w=1.5,tremolo=f=11:d=0.9,"
+                "afade=t=in:d=0.05,afade=t=out:st=0.9:d=0.3"),
+    "clank": ("aevalsrc='0.45*(sin(2*PI*820*t)+0.6*sin(2*PI*1370*t)+0.4*sin(2*PI*2240*t))*exp(-12*t)"
+              "+0.36*gte(t,0.18)*(sin(2*PI*760*(t-0.18))+0.5*sin(2*PI*1490*(t-0.18)))*exp(-14*(t-0.18))'"
+              ":d=0.9:s=48000"),
+    "drum": ("aevalsrc='0.8*(sin(2*PI*95*t)*exp(-14*t)+gte(t,0.3)*sin(2*PI*95*(t-0.3))*exp(-14*(t-0.3))"
+             "+gte(t,0.6)*sin(2*PI*95*(t-0.6))*exp(-14*(t-0.6))+gte(t,0.75)*sin(2*PI*95*(t-0.75))"
+             "*exp(-14*(t-0.75)))':d=1.4:s=48000"),
+    "waves": ("anoisesrc=d=3:c=pink:a=0.6,lowpass=f=1200,tremolo=f=0.5:d=0.8,afade=t=in:d=0.6,"
+              "afade=t=out:st=2.2:d=0.8"),
+    "arrows": ("anoisesrc=d=0.6:c=white:a=0.5,bandpass=f=3800:width_type=o:w=1.0,afade=t=in:d=0.2,"
+               "afade=t=out:st=0.3:d=0.3[n];aevalsrc='0.18*sin(2*PI*(3000*t-1600*t*t))*exp(-2.5*t)':d=0.6:s=48000[w];"
+               "[n][w]amix=inputs=2:normalize=0"),
+    "sand": ("anoisesrc=d=2:c=white:a=0.25,highpass=f=4000,lowpass=f=10000,afade=t=in:d=0.3,"
+             "afade=t=out:st=1.4:d=0.6"),
+    "rewind": ("aevalsrc='0.3*sin(2*PI*(1800*t-1500*t*t))':d=0.6:s=48000,tremolo=f=30:d=0.7,"
+               "afade=t=out:st=0.4:d=0.2"),
+    "punch": ("aevalsrc='0.8*sin(2*PI*(70*t-40*t*t))*exp(-14*t)':d=0.35:s=48000[a];"
+              "anoisesrc=d=0.18:c=pink:a=0.4,highpass=f=1500,afade=t=out:d=0.18:curve=exp[b];"
+              "[a][b]amix=inputs=2:normalize=0"),
     "drone_dark": ("aevalsrc='0.25*sin(2*PI*55*t)+0.18*sin(2*PI*82.4*t)+0.12*sin(2*PI*110.3*t)':d=8:s=48000,"
                    "tremolo=f=0.15:d=0.4,afade=t=in:d=1.5,afade=t=out:st=6.5:d=1.5"),
 }

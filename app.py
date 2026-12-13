@@ -11,7 +11,7 @@ from studio.config import OUTPUT, ROOT, load_config
 
 st.set_page_config(page_title="Local Shorts Studio", page_icon="🎬", layout="wide")
 st.title("🎬 Local Shorts Studio")
-st.caption("Shorts v4.2 · graphics kept off faces · topic edit styles · transitions with sound · maps, clocks & weather effects · evidence-checked facts · one real photo per video · one-click YouTube upload · YouTube-ready checks · timed explainer graphics")
+st.caption("Shorts v4.3 · story-first scripts · 20 word-triggered effects · live editing with more cuts and push-ins · edit score · graphics kept off faces · topic edit styles · transitions with sound · maps, clocks & weather effects · evidence-checked facts · one real photo per video · one-click YouTube upload · YouTube-ready checks · timed explainer graphics")
 
 cfg = load_config()
 tab_make, tab_visual, tab_living, tab_queue, tab_youtube, tab_polish, tab_setup = st.tabs([

@@ -199,6 +199,12 @@ def _camera(motion, t, opening):
         return 1.07, -0.9 + 1.8 * e, 0.0
     if motion == "pan_up":
         return 1.07, 0.0, 0.9 - 1.8 * e
+    if motion == "pan_down":
+        return 1.07, 0.0, -0.9 + 1.8 * e
+    if motion == "drift_left":
+        return 1 + a * e, 0.8 * e, -0.1 * e
+    if motion == "drift_right":
+        return 1 + a * e, -0.8 * e, -0.1 * e
     return 1 + a * e, 0.0, -0.15 * e  # zoom_in with a slight tilt up
 
 

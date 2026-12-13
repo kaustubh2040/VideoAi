@@ -184,7 +184,8 @@ class TestDirector(unittest.TestCase):
         clock = next(i for i in items if i["type"] == "clock")
         self.assertEqual(clock["scene"], 3)
         self.assertEqual(clock["hour"], 9)
-        self.assertAlmostEqual(clock["start"], 8.0 - 0.1, delta=0.2)  # on "रात", start of scene 3
+        # v4.3: on "रात" at the start of scene 3, once the transition into the scene has finished
+        self.assertAlmostEqual(clock["start"], 8.0 + effects.SETTLE, delta=0.2)
         graphics = sorted((i["start"], i["end"]) for i in items if i["type"] in effects.GRAPHICS)
         for (a0, b0), (a1, b1) in zip(graphics, graphics[1:]):
             self.assertLessEqual(b0, a1)  # never two cards at once

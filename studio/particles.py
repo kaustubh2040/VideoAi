@@ -14,6 +14,12 @@ FFmpeg pass, where it is laid over the picture for one scene and faded in and ou
   sunrays    soft rays of light from a top corner, gently breathing
   motes      a few specks of dust floating in the light (calm, neutral atmosphere)
 
+v4.3 word-triggered overlays (asset library, short windows on the spoken word):
+  coins      gold coins tumbling down and glinting (treasure, gold, wealth)
+  petals     marigold and rose petals drifting down (celebration, welcome, victory)
+  arrows     two volleys of arrows streaking across the sky (archers)
+  slash      one bright sword-swipe arc with sparks (sword, battle)
+
 Clips are cached by (effect, length, seed) so rebuilding a video does not render them again.
 """
 from __future__ import annotations
@@ -25,7 +31,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-EFFECTS = ("rain", "storm", "lightning", "snow", "embers", "dust", "fog", "smoke", "sunrays", "motes")
+EFFECTS = ("rain", "storm", "lightning", "snow", "embers", "dust", "fog", "smoke", "sunrays", "motes",
+           "coins", "petals", "arrows", "slash")
+WORD_OVERLAYS = ("coins", "petals", "arrows", "slash")  # v4.3: asset library, not weather
 W2, H2 = 540, 960  # half resolution; soft effects scale up cleanly
 
 
@@ -93,10 +101,89 @@ def frames(effect: str, seconds: float, fps: int = 30, seed: int = 1, *, strikes
         ang = np.arctan2(yy - oy, xx - ox)
         dist = np.hypot(xx - ox, yy - oy)
         falloff = np.clip(1.0 - dist / (h * 1.05), 0, 1) ** 1.6
+    if effect == "coins":
+        N = 38
+        xs, ys = rng.uniform(20, w - 20, N), rng.uniform(-h * 0.6, h * 0.25, N)
+        sizes, speeds = rng.uniform(10, 18, N), rng.uniform(9, 15, N)
+        phase, spin = rng.uniform(0, 6.28, N), rng.uniform(5, 11, N)
+    if effect == "petals":
+        N = 46
+        xs, ys = rng.uniform(-20, w + 20, N), rng.uniform(-h * 0.35, h * 0.85, N)
+        sizes, speeds = rng.uniform(10, 17, N), rng.uniform(3.0, 5.5, N)
+        phase, spin = rng.uniform(0, 6.28, N), rng.uniform(1.5, 4.0, N)
+        cols = [(255, 150, 20), (250, 190, 40), (220, 40, 70), (255, 110, 30)]
+        pick = rng.integers(0, len(cols), N)
+    if effect == "arrows":
+        N = 22
+        starts = np.concatenate([rng.uniform(0.0, 0.25, N // 2), rng.uniform(0.75, 1.0, N - N // 2)])
+        xs, ys = rng.uniform(-w * 0.35, w * 0.15, N), rng.uniform(h * 0.04, h * 0.40, N)
+        speeds = rng.uniform(26, 36, N)
     for f in range(n):
         t = f / fps
         img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         d = ImageDraw.Draw(img, "RGBA")
+        if effect == "coins":
+            yy_ = ys + speeds * f
+            for x, y, s_, p, sp in zip(xs, yy_, sizes, phase, spin):
+                if y > h + 30:
+                    continue
+                squash = abs(math.cos(p + t * sp))  # a coin turning over as it falls
+                rx = max(1.5, s_ * squash)
+                d.ellipse((x - rx, y - s_, x + rx, y + s_), fill=(214, 160, 40, 235), outline=(120, 80, 10, 235))
+                d.ellipse((x - rx * 0.55, y - s_ * 0.55, x + rx * 0.55, y + s_ * 0.55), outline=(255, 222, 120, 200))
+                if squash > 0.93:  # glint when the face turns to the light
+                    d.line((x - s_ * 1.6, y, x + s_ * 1.6, y), fill=(255, 250, 220, 200), width=1)
+                    d.line((x, y - s_ * 1.6, x, y + s_ * 1.6), fill=(255, 250, 220, 200), width=1)
+        if effect == "petals":
+            yy_ = ys + speeds * f
+            xx_ = xs + 22 * np.sin(phase + t * 1.6)
+            for x, y, s_, p, sp, c in zip(xx_, yy_, sizes, phase, spin, pick):
+                if y > h + 20:
+                    continue
+                a_ = p + t * sp
+                dx, dy = math.cos(a_) * s_, math.sin(a_) * s_ * 0.45
+                col = cols[int(c)]
+                d.polygon([(x - dx, y - dy), (x - dy * 0.6, y + dx * 0.3), (x + dx, y + dy), (x + dy * 0.6, y - dx * 0.3)],
+                          fill=(*col, 225))
+        if effect == "arrows":
+            for x0, y0, st, sp in zip(xs, ys, starts * max(0.1, seconds - 0.8), speeds):
+                k = f - st * fps
+                if k < 0:
+                    continue
+                x = x0 + sp * k
+                y = y0 + sp * 0.32 * k + 0.05 * k * k
+                if x > w + 80 or y > h:
+                    continue
+                ang = math.atan2(sp * 0.32 + 0.1 * k, sp)
+                L = 70
+                tx, ty = x - math.cos(ang) * L, y - math.sin(ang) * L
+                d.line((x - math.cos(ang) * 130, y - math.sin(ang) * 130, tx, ty), fill=(255, 245, 225, 90), width=3)
+                d.line((tx, ty, x, y), fill=(60, 40, 25, 240), width=4)
+                d.polygon([(x + math.cos(ang) * 8, y + math.sin(ang) * 8),
+                           (x - math.sin(ang) * 5, y + math.cos(ang) * 5),
+                           (x + math.sin(ang) * 5, y - math.cos(ang) * 5)], fill=(200, 200, 205, 245))
+        if effect == "slash":
+            life = min(0.45, seconds * 0.4)
+            if t < life:
+                prog = t / life
+                g = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                gd = ImageDraw.Draw(g)
+                box = (-w * 0.05, h * 0.12, w * 1.05, h * 0.62)
+                end_ = 200 + 150 * min(1.0, prog * 1.6)
+                start_ = 200 + 150 * max(0.0, prog * 1.6 - 0.6)
+                fade = int(255 * (1 - prog) ** 0.7)
+                gd.arc(box, start_, end_, fill=(255, 210, 140, fade), width=30)
+                g = g.filter(ImageFilter.GaussianBlur(8))
+                img.alpha_composite(g)
+                d = ImageDraw.Draw(img, "RGBA")
+                d.arc(box, start_, end_, fill=(255, 255, 245, fade), width=7)
+                srng = np.random.default_rng(seed + f)
+                ang = math.radians(end_)
+                cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+                px, py = cx + (box[2] - box[0]) / 2 * math.cos(ang), cy + (box[3] - box[1]) / 2 * math.sin(ang)
+                for _ in range(10):
+                    vx, vy = srng.uniform(-40, 40), srng.uniform(-40, 30)
+                    d.line((px, py, px + vx, py + vy), fill=(255, 220, 120, fade), width=2)
         if effect in ("rain", "storm"):
             tint = Image.new("RGBA", (w, h), (12, 22, 40, 46 if effect == "storm" else 34))
             img.alpha_composite(tint)
