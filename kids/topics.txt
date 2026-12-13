@@ -1,0 +1,4 @@
+# Kids story ideas, one per line. The studio uses these first, top to bottom, then its own story bank, then AI ideas.
+# Write the idea in Hindi or English; add a format after a | if you like (fable, clever, adventure, why, habit, bedtime).
+# Example:
+# नन्हा खरगोश और चाँद की रोटी | bedtime

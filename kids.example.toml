@@ -1,0 +1,61 @@
+# Kids section settings (Local Shorts Studio v4.5).
+# The Kids section is completely separate from the history channel: its own settings (this file, or a copy
+# named kids/config.toml), its own topics (kids/topics.txt), its own history, output folder and YouTube channel.
+# It uses the same API keys in .env, so Gemini, Groq, edge voices and Cloudflare work exactly as for history.
+
+[channel]
+niche = "Lovely, simple Hindi stories for kids aged 3 to 12: animal fables, clever kids, little adventures, good habits"
+language = "Hindi"
+audience = "Children aged 3 to 12 watching with parents; simple spoken Hindi, warm and playful"
+age_band = "4-8"            # 3-5 (toddlers: very simple words, repetition) | 4-8 (default) | 7-12 (riddles, clever twists)
+# Story formats rotate so videos never look like one template (YouTube does not monetise template content)
+formats = ["fable", "clever", "adventure", "why", "habit", "bedtime"]
+
+[story]
+target_seconds = 55         # spoken story length; Shorts may be up to 3 minutes, kids stories work best at 45-70 s
+min_seconds = 35
+max_seconds = 80
+scenes = 10                 # 9-12 scenes; each scene is one short spoken line
+words_per_second = 1.9      # slower than history (2.4): small children need time to follow
+max_revisions = 2           # editor rewrites at most twice
+min_score = 7.5
+
+[voices]
+# edge-tts neural voices (free, unlimited). Every character gets a voice from these presets.
+narrator = { voice = "hi-IN-SwaraNeural", rate = "-6%", pitch = "+0Hz" }
+child = { voice = "hi-IN-SwaraNeural", rate = "+4%", pitch = "+40Hz" }
+small_animal = { voice = "hi-IN-SwaraNeural", rate = "+8%", pitch = "+70Hz" }
+big_animal = { voice = "hi-IN-MadhurNeural", rate = "-10%", pitch = "-25Hz" }
+elder = { voice = "hi-IN-MadhurNeural", rate = "-12%", pitch = "-8Hz" }
+hero = { voice = "hi-IN-MadhurNeural", rate = "+2%", pitch = "+15Hz" }
+mother = { voice = "hi-IN-SwaraNeural", rate = "-4%", pitch = "-6Hz" }
+funny = { voice = "hi-IN-MadhurNeural", rate = "+10%", pitch = "+35Hz" }
+
+[art]
+style = "bright 2D cartoon storybook illustration, thick clean dark outlines, flat vibrant colours, soft shading, cute rounded shapes, big friendly eyes, child-friendly"
+# Backgrounds 768x1344 (6 picture tiles, about 156 Cloudflare credits each); characters 768x1024 (about 104).
+# A whole kids video needs 5-7 pictures (about 900 credits), and recurring characters are reused for free.
+background_width = 768
+background_height = 1344
+sprite_width = 768
+sprite_height = 1024
+reuse_cast = true           # keep each character's picture and reuse it in later videos (same look, no cost)
+
+[render]
+fps = 30
+width = 1080
+height = 1920
+music_volume = 0.16
+caption_font = "Nirmala UI"
+interaction_pause = 2.2     # seconds of thinking time after an on-screen question (with a 3-2-1 timer)
+scene_gap = 0.28
+
+[youtube]
+# Videos for children MUST be marked "made for kids" (US COPPA law; the FTC can fine creators and YouTube can remove a channel).
+made_for_kids = true
+category_id = "1"           # Film & Animation
+contains_synthetic_media = false   # cartoons are not realistic, so YouTube's AI disclosure is not required
+playlist_title = ""
+
+[llm]
+# empty = use the same order and models as the history channel (config.toml)

@@ -1,7 +1,14 @@
-# Local Shorts Studio v4.4.2
+# Local Shorts Studio v4.5
 
 Makes finished, upload-ready YouTube Shorts (Hindi history / mysteries by default) on your own Windows PC,
 using free AI services: research, fact-checked script, images, narration, motion, captions, music and QA.
+
+**New in v4.5: Kids stories** ([guide](docs/KIDS_SECTION.md)): pick **🧸 Kids stories** in the sidebar to switch the
+whole dashboard to a separate studio for simple-Hindi animated stories for ages 3 to 12. Cartoon characters are
+drawn once, cut out and reused, then really animated (walking, jumping, talking, waving) over painted places, with
+58 cartoon effects, a question the child answers during a pause, a kind lesson and a goodbye question. It has its
+own settings (`kids.example.toml`), ideas list (`kids/topics.txt`), videos (`kids/output`) and YouTube channel
+connection, and every upload is marked Made for Kids. The history section works exactly as before.
 
 **New in v4.4** ([release notes](docs/RELEASE_v4.4.md)): six viral story structures that rotate, three hooks per
 script with the best one kept, an ending that loops back to the first frame, a self-repair doctor that fixes failed

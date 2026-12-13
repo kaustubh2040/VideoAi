@@ -14,3 +14,9 @@ assets/sfx_synth/*.wav
 !assets/sfx_synth/hit.wav
 !assets/sfx_synth/riser.wav
 !assets/sfx_synth/whoosh.wav
+
+# Kids section (v4.5): personal settings and everything it generates
+kids/config.toml
+kids/output/
+kids/data/
+kids/cast/
