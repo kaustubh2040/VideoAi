@@ -11,7 +11,7 @@ import numpy as np
 
 from .. import render as base_render
 from . import assets as A
-from .animate import layout
+from .animate import FLOOR, is_flying, layout, plan_shots, to_screen
 from .sound import SR, music, mood_for, sfx_library
 
 CHIP = [A.PINK, A.BLUE, A.GREEN, A.ORANGE, A.PURPLE, A.TEAL]
@@ -57,8 +57,17 @@ def build_ass(story: dict, voice: list[dict], times: list, sprites: dict, rc: di
     def cue(t, sid, gain=0.7):
         cues.append({"t": max(0.0, t), "id": sid, "gain": gain})
 
+    shots = plan_shots(story["scenes"], sprites, W, H)
     for k, (sc, va, (t0, t1)) in enumerate(zip(story["scenes"], voice, times)):
-        lay = layout(sc, sprites, W, H)
+        cam = shots[k]
+        lay = {}  # where each character is on screen in this scene's framing
+        for cid, (x_, y_, w_, h_, s_) in layout(sc, sprites, W, H).items():
+            sx_, sy_ = to_screen(x_, y_, cam, W, H)
+            o_ = next(o for o in sc["on_stage"] if o["id"] == cid)
+            if is_flying(story, o_):  # drawn .22 of its height up in the air
+                sy_ -= .22 * h_ * cam["zoom"]
+            lay[cid] = (sx_, sy_, w_ * cam["zoom"], h_ * cam["zoom"], s_ * cam["zoom"])
+        floor_y = to_screen(0, FLOOR * H, cam, W, H)[1]
         who = sc["speaker"] if sc["speaker"] in lay else (sc["on_stage"][0]["id"] if sc["on_stage"] else None)
         hx, hy = (lay[who][0], lay[who][1] - lay[who][3]) if who else (W / 2, H * .45)
         bx, by_ = (lay[who][0], lay[who][1] - lay[who][3] / 2) if who else (W / 2, H * .6)
@@ -97,11 +106,11 @@ def build_ass(story: dict, voice: list[dict], times: list, sprites: dict, rc: di
                     B.lines.append(f"Dialogue: 80,{A._t(wa)},{A._t(wb)},K,,0,0,0,,{{{tag}}}" + " ".join(parts))
         # frames: title on the hook, lesson card on the moral, goodbye on a bedtime ending
         if k == 0:
-            title = A.safe_text(story.get("title", ""), 40).strip(" 🐰🌙⭐✨")
+            title = A.safe_text(story.get("title", ""), 80).strip(" 🐰🌙⭐✨")
             A.draw(B, "title_ribbon", t0 + .35, t1, W / 2, H * .30, k, text_=title)
             cue(t0 + .35, "whoosh", .5)
         if hide_caps:
-            A.draw(B, "moral_card", t0 + .1, t1, W / 2, H * CARD_Y, k, text_=A.safe_text(story["moral"], 34))
+            A.draw(B, "moral_card", t0 + .1, t1, W / 2, H * CARD_Y, k, text_=A.safe_text(story["moral"], 160))
             cue(t0 + .1, "chime", .6)
             used.append("moral_card")
         if k == len(story["scenes"]) - 1 and story.get("format") == "bedtime":
@@ -110,7 +119,7 @@ def build_ass(story: dict, voice: list[dict], times: list, sprites: dict, rc: di
         # effect assets: the writer's choice, then words in the line, then the mood
         fx = list(sc.get("fx") or [])
         line = sc.get("line", "")
-        for hit in A.triggered(line):
+        for hit in ([] if hide_caps else A.triggered(line)):  # the lesson card needs a clear stage
             if hit not in fx and len(fx) < 2 and A.CATALOG[hit].place not in ("card",):
                 fx.append(hit)
         if not fx and A.MOOD_ASSET.get(sc.get("mood")):
@@ -130,7 +139,7 @@ def build_ass(story: dict, voice: list[dict], times: list, sprites: dict, rc: di
             if pause and a_.place in ("card",):
                 continue
             x, y = {"head": (hx, hy - 30 * z), "speaker": (bx, by_), "sky": (W * random.Random(k).uniform(.3, .7), H * SKY_Y),
-                    "ground": (W / 2, H * .84), "feet": (bx + 190 * z if bx < W * .6 else bx - 190 * z, H * .775), "card": (W / 2, H * .30), "full": (W / 2, H / 2)}.get(a_.place, (W / 2, H / 2))
+                    "ground": (W / 2, min(H * .9, floor_y + H * .065)), "feet": (bx + 190 * z if bx < W * .6 else bx - 190 * z, floor_y), "card": (W / 2, H * .30), "full": (W / 2, H / 2)}.get(a_.place, (W / 2, H / 2))
             if A.draw(B, fid, start, end, x, y, k * 10 + n):
                 used.append(fid)
                 cue(start, a_.sound, .55 if a_.kind in ("nature",) else .7)
@@ -157,13 +166,26 @@ def build_ass(story: dict, voice: list[dict], times: list, sprites: dict, rc: di
                 A.draw(B, "think_cloud", p0 + .2, p1, hx, hy, k)
                 used.append("think_cloud")
             elif typ == "count":
-                n_ = max(1, int(it.get("count") or 3))
-                spots = [(W * (j + 1) / (n_ + 1), H * .37 + (30 if j % 2 else -30) * z) for j in range(n_)]
-                A.draw(B, "count_numbers", p0 + .4, card_end, W / 2, H * .37, k, n=n_, spots=spots)
-                used.append("count_numbers")
-                step = min(.7, (card_end - p0 - .4) / max(1, n_ + 1))
+                # the things to count appear while the question is asked; the numbers pop only when the answer
+                # is spoken, one by one on each thing, so the pause never gives the answer away
+                n_ = max(1, min(9, int(it.get("count") or 3)))
+                item = it.get("item") or A.guess_item(it.get("prompt", ""), sc.get("line", ""))
+                spots = A.item_spots(n_, W, H)
+                show = t0 + max(0.0, va.get("line_start", 0.0)) + .2
+                A.draw(B, "count_items", show, card_end, W / 2, H * .9, k, n=n_, item=item, spots=spots)
+                used.append("count_items")
+                istep = min(.45, max(.18, (card_end - show) * .25 / max(1, n_)))
                 for j in range(n_):
-                    cue(p0 + .4 + j * step, "pop", .7)
+                    cue(show + j * istep, "pop", .45)
+                c0 = rv[0] + .15 if rv else p1
+                c1 = rv[1] if rv else card_end
+                num_spots = [(x_, y_ - 175 * z) for x_, y_ in spots]
+                A.draw(B, "count_numbers", c0, card_end + .2, W / 2, H * .8, k, n=n_, spots=num_spots,
+                       step=min(.55, max(.22, (c1 - c0) / max(1, n_))))
+                used.append("count_numbers")
+                nstep = min(.55, max(.22, (c1 - c0) / max(1, n_)))
+                for j in range(n_):
+                    cue(c0 + j * nstep, "pop", .7)
             elif typ == "find":
                 tgt = it.get("target") if it.get("target") in lay else who
                 if tgt:
@@ -175,7 +197,8 @@ def build_ass(story: dict, voice: list[dict], times: list, sprites: dict, rc: di
                 A.draw(B, "sound_waves", p0 + .3, p1, hx, hy, k)
                 used.append("sound_waves")
             if typ != "count":
-                A.draw(B, "countdown_3_2_1", p0 + .3, p1, W / 2, H * .37, k)
+                # the countdown sits in the card's corner, where the tick appears after it, clear of every head
+                A.draw(B, "countdown_3_2_1", p0 + .3, p1, W * .82, H * CARD_Y - 120 * z, k)
                 used.append("countdown_3_2_1")
                 step = (p1 - p0 - .3) / 3
                 for j in range(3):
@@ -195,7 +218,7 @@ def build_ass(story: dict, voice: list[dict], times: list, sprites: dict, rc: di
             cue(t0 - .4, "whoosh", .6)
             used.append(A.TRANSITIONS[0])
     path.write_text(A.ass_header(W, H, B.font) + "\n".join(B.lines) + "\n", encoding="utf-8")
-    return cues, {"assets_used": sorted(set(used)), "events": len(B.lines)}
+    return cues, {"assets_used": sorted(set(used)), "events": len(B.lines), "shots": [x["kind"] for x in shots]}
 
 
 # ---------------------------------------------------------------- audio

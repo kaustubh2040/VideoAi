@@ -29,9 +29,9 @@ def _cfg(kids_dirs=None, band="4-8"):
     return kc.load(base)
 
 
-def test_58_assets_in_six_groups():
+def test_59_assets_in_six_groups():
     c = assets.count()
-    assert sum(c.values()) == len(assets.CATALOG) == 58
+    assert sum(c.values()) == len(assets.CATALOG) == 59
     assert set(c) == {"nature", "emotion", "magic", "interaction", "object", "frame"}
     for a in assets.CATALOG.values():
         assert a.place in {"sky", "head", "speaker", "ground", "card", "full", "feet", "transition"}

@@ -18,7 +18,7 @@ if SECTION == "🧸 Kids stories":
     kids_ui.render(load_config())
     st.stop()
 st.title("🎬 Local Shorts Studio")
-st.caption("Shorts v4.5 · new Kids stories section (sidebar) · never runs out of topics · viral story formats with loop endings · self-repair doctor · Wikipedia fact checks · daily AI budget · story-first scripts · 20 word-triggered effects · live editing with more cuts and push-ins · edit score · graphics kept off faces · topic edit styles · transitions with sound · maps, clocks & weather effects · evidence-checked facts · one real photo per video · one-click YouTube upload · YouTube-ready checks · timed explainer graphics")
+st.caption("Shorts v4.6 · Kids stories section (sidebar) with a video judge and camera shots · never runs out of topics · viral story formats with loop endings · self-repair doctor · Wikipedia fact checks · daily AI budget · story-first scripts · 20 word-triggered effects · live editing with more cuts and push-ins · edit score · graphics kept off faces · topic edit styles · transitions with sound · maps, clocks & weather effects · evidence-checked facts · one real photo per video · one-click YouTube upload · YouTube-ready checks · timed explainer graphics")
 
 cfg = load_config()
 tab_make, tab_visual, tab_living, tab_queue, tab_youtube, tab_polish, tab_setup = st.tabs([

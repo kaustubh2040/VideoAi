@@ -1,4 +1,4 @@
-# Kids stories section (v4.5)
+# Kids stories section (v4.6)
 
 A second, fully separate studio inside Local Shorts Studio for **animated Hindi story Shorts for children aged 3
 to 12**. Pick **🧸 Kids stories** in the sidebar and the whole dashboard switches to it; pick **📜 History shorts**
@@ -48,7 +48,7 @@ Nothing in the history pipeline, settings or tests was changed; all 215 history 
 10. **Checks**: size, length, loudness, black frames, story rules, safety, a pause exists, the lesson is there,
     at least 3 effects, clean cutouts and Made for Kids. Then you watch it in **2 · Review & upload**.
 
-## The 58 cartoon effects
+## The 59 cartoon effects
 
 - **Nature (12)**: sun, moon, twinkling stars, clouds, rain, snow, rainbow, wind swirl, falling leaves,
   blooming flowers, soft lightning, night sky
@@ -56,13 +56,49 @@ Nothing in the history pipeline, settings or tests was changed; all 215 history 
   tears, angry puff, zzz, music notes, laugh lines, dizzy stars
 - **Magic and rewards (10)**: sparkle, magic trail, confetti, balloons, fireworks, glitter rain, star burst,
   trophy, medal, gift pop
-- **Interaction (10)**: 3-2-1 timer, quiz card, counting numbers, find circle, repeat-after-me bubble, think
+- **Interaction (11)**: 3-2-1 timer, quiz card, things to count (pebbles, apples, stars, fish and 8 more), counting numbers, find circle, repeat-after-me bubble, think
   cloud, thumbs up, tick, clapping hands, sound waves
 - **Objects (8)**: falling apple, butterfly, birds, buzzing bee, fish splash, bubbles, footprints, speed lines
 - **Frames (6)**: title ribbon, lesson card, the end, iris wipe, star wipe, cloud puff
 
 They appear when a matching word is spoken (for example "बारिश" brings rain), when the story asks for them,
 or to match a scene's mood.
+
+## New in v4.6: tested end to end, and a video judge
+
+- **Eight very different test stories** (`studio/kids/samples.py`): a fable with two animals, the thirsty crow
+  with a pot as a prop, a toddler brushing habit indoors with a mother, an owl at night, three sea friends and a
+  find question, a "why does it rain" story with a talking cloud, the lion and the mouse, and Akbar and Birbal.
+  Every age band, every format and every kind of question. Practice runs now use the one that fits your idea.
+- **Video judge** (`studio/kids/judge.py`): after each video it measures the real frames and scores it out of
+  100: a moving first second, never more than 1.5 s still, no slow stretch, quick scenes, bright colours, a
+  turn for the child, no dead air, length, effects, varied movement and camera shots, and whether it is too
+  similar to your last videos (YouTube does not pay for videos that feel mass-produced from a template). The
+  score and a fix for each miss are saved in `judge.json`; below 65 the video is marked as needing attention.
+- **Camera shots**: wide to open, to arrive somewhere new and for questions; close on a character's feelings;
+  medium for other talk and the lesson; never two close shots in a row. Captions and effects follow the shot.
+- **Counting you can see**: the things to count pop onto the ground while the question is asked, and the
+  numbers appear on each one only when the answer is spoken, so the pause never gives it away.
+- **Props**: an object the story turns on (a pot, a kite) can join the cast; it stands still instead of
+  breathing. The thing to find in a find question always stays visible.
+- **Text never cut**: the lesson card, question card, title, repeat line and goodbye wrap onto two lines and
+  shrink to fit. Effects fire on whole words only (no sleepy "zzz" on "सोचो").
+- **Pace by age**: speech and story length follow the age band (slower for 3-5, a little quicker for 7-12).
+- **Cleaner cutouts**: a grass patch or green shadow an AI painter adds under the feet is removed.
+
+## Will kids Shorts make money?
+
+Yes, but less, and from February 2027 YouTube's Shorts rules change for everyone:
+
+- Made for Kids videos show only contextual ads (no personalised ads, fewer ad types), so each view earns less.
+- From 1 February 2027 a channel needs at least 10 million qualified Shorts views in the last 90 days to get a
+  share of Shorts ad money, checked every month. New channels can join the Partner Program with 8,000
+  long-video watch hours in a year or 20 million Shorts views in 90 days.
+- Videos that look mass-produced from one template are not paid at all, which is why the judge checks variety.
+
+Sources: https://support.google.com/youtube/answer/12504220 ,
+https://blog.youtube/news-and-events/youtube-partner-program-updates-2027-new-opportunities-earn/ ,
+https://support.google.com/youtube/answer/9713557
 
 ## YouTube rules for kids videos
 

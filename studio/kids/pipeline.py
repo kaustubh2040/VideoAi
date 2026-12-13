@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import animate, art, render, safety, topics, voices, writer
+from . import animate, art, judge, render, safety, topics, voices, writer
 from . import config as kc
 
 
@@ -142,6 +142,16 @@ def make(base_cfg: dict | None = None, idea: dict | None = None, mock: bool = Fa
     doctor.remaster_audio(final)
     thumb = render.thumbnail(final, story, voice, times, folder / "thumbnail.jpg")
     result = qa(final, story, cfg, voice, stats, cast)
+    log("Judging the finished video (motion, pacing, colour, variety)...")
+    verdict = judge.judge(final, story, voice, times, stats, topics.history())
+    judge.save(folder, verdict)
+    result["checks"].append({"check": "video judge (lively, easy to follow, varied)", "ok": verdict["score"] >= 65,
+                             "detail": f"{verdict['score']}/100 ({verdict['verdict']})"
+                             + "".join(f"; {i['check']}: {i['fix']}" for i in verdict["items"] if not i["ok"])[:400],
+                             "hard": True})
+    if verdict["score"] < 65:
+        result["status"] = "needs_attention"
+    result["judge"] = verdict["score"]
     meta = {"title": story["title"], "video": str(final), "thumbnail": str(thumb) if thumb else "",
             "status": result["status"], "qa": result, "upload": upload_meta(story, cfg), "stats": stats,
             "format": story.get("format"), "minutes": round((time.time() - t_start) / 60, 1),
@@ -151,7 +161,7 @@ def make(base_cfg: dict | None = None, idea: dict | None = None, mock: bool = Fa
     for j in jobs:  # the scene clips are inside final.mp4 now
         Path(j["out"]).unlink(missing_ok=True)
     topics.remember({"topic": (story.get("idea") or {}).get("topic", story["title"]), "title": story["title"],
-                     "format": story.get("format"), "folder": folder.name})
+                     "folder": folder.name, **judge.fingerprint(story)})
     log(f"Done: {result['status']} · {result['duration']} s · {result['lufs']} LUFS · "
-        f"{len(stats['assets_used'])} effects · {meta['minutes']} min")
+        f"{len(stats['assets_used'])} effects · judge {result.get('judge')}/100 · {meta['minutes']} min")
     return {**meta, "folder": str(folder)}

@@ -35,8 +35,12 @@ def key_colour(look: str) -> tuple[int, int, int]:
 
 def sprite_prompt(cfg: dict, c: dict) -> str:
     key = "magenta pink (#FF00FF)" if key_colour(c["look"]) == KEY_MAGENTA else "bright green (#00DD00)"
-    return (f"{cfg['art']['style']}. One single cute cartoon character for a children's animation: {c['look']}. "
-            f"Full body from head to toes, standing, facing right in a three-quarter view, centred with empty space "
+    what = ("One single cartoon object (a prop) for a children's animation" if c.get("kind") == "object"
+            else "One single cute cartoon character for a children's animation")
+    body = ("The whole object, upright, centred with empty space " if c.get("kind") == "object" else
+            "Full body from head to toes, standing, facing right in a three-quarter view, centred with empty space ")
+    return (f"{cfg['art']['style']}. {what}: {c['look']}. "
+            f"{body}"
             f"around it, on a plain flat solid {key} background. No shadow, no ground, no other objects, no text, "
             f"no frame.")
 
@@ -62,6 +66,16 @@ def cutout(src: Image.Image, key: tuple[int, int, int] | None = None) -> tuple[I
     t0 = max(28.0, spread * 1.25)
     t1 = t0 + 55
     alpha = np.clip((dist - t0) / (t1 - t0), 0, 1)
+    # Same colour family as the key (grass, a soft shadow on the green floor, a magenta glow): background too.
+    # Safe because a green character always gets the magenta key, and a magenta key is never used otherwise.
+    r_, g_, b_ = im[..., 0], im[..., 1], im[..., 2]
+    if key is not None and key[1] > key[0]:      # green key
+        family = (g_ - np.maximum(r_, b_) > 40) & (g_ > 90)
+    elif key is not None:                       # magenta key
+        family = (np.minimum(r_, b_) - g_ > 80) & (b_ > 150)
+    else:
+        family = np.zeros(alpha.shape, bool)
+    alpha = np.where(family, 0.0, alpha)
     solid = (alpha > .5).astype(np.uint8)
     n, lab, stats, _ = cv2.connectedComponentsWithStats(solid, 8)
     problems = []
@@ -225,9 +239,19 @@ def _first_colours(look: str) -> list[tuple]:
 def mock_character(c: dict, out: Path, W: int, H: int, key=KEY_GREEN):
     """A cute procedural cartoon character (so the whole studio can be tested with no internet)."""
     look = (c.get("look") or "").lower()
-    sp = next((s for s in SPECIES if s in look), "bear" if c.get("kind") != "child" else "child")
+    people = ("mother", "father", "woman", "man", "king", "emperor", "minister", "teacher", "grandma", "grandpa")
+    words = set(re.findall(r"[a-z]+", look))
+    sp = next((s for s in SPECIES if s in words or s + "s" in words), None) or \
+        ("child" if c.get("kind") in ("child", "adult") or any(w in look for w in people) else "bear")
     cols = _first_colours(look) or [(200, 150, 100)]
+    if c.get("kind") == "object" and not any(s in words for s in SPECIES):
+        return mock_object(look, cols, out, W, H, key)
+    human = sp in ("girl", "boy", "child")
+    if human:  # people: skin-coloured face, clothes in the first clothes colour (not a hair colour)
+        clothes = [c_ for c_ in cols if c_ not in (PALETTE["black"], PALETTE["white"], PALETTE["brown"])]
+        cols = clothes + [c_ for c_ in cols if c_ not in clothes] if clothes else cols
     body = cols[0] if sp not in ("turtle", "tortoise") else PALETTE["green"]
+    headc = (238, 190, 150) if human else body
     acc = cols[1] if len(cols) > 1 else (230, 70, 80)
     S = 2
     im = Image.new("RGB", (W * S, H * S), key)
@@ -273,7 +297,7 @@ def mock_character(c: dict, out: Path, W: int, H: int, key=KEY_GREEN):
             d.polygon([(hx + ex * 70 * U, hy - 150 * U), (hx + ex * 190 * U, hy - 300 * U), (hx + ex * 200 * U, hy - 80 * U)],
                       fill=body, outline=ink, width=ow)
     hr = 200 * U if sp not in ("turtle", "tortoise") else 130 * U
-    ell(hx - hr, hy - hr * .95, hx + hr, hy + hr * .95, body)
+    ell(hx - hr, hy - hr * .95, hx + hr, hy + hr * .95, headc)
     if sp in ("girl", "boy", "child"):
         hair = (60, 40, 30)
         d.chord([hx - hr, hy - hr, hx + hr, hy + hr * .4], 180, 360, fill=hair, outline=ink, width=ow)
@@ -306,19 +330,59 @@ def mock_character(c: dict, out: Path, W: int, H: int, key=KEY_GREEN):
     if "glasses" in look:
         for ex in (ex0 - 75 * U, ex0 + 55 * U):
             d.ellipse([ex - 60 * U, hy - 100 * U, ex + 60 * U, hy + 20 * U], outline=ink, width=7 * S)
-    if "hat" in look or "cap" in look:
+    if words & {"hat", "cap", "crown", "turban", "hats", "caps"}:
         d.pieslice([hx - hr * .8, hy - hr * 1.5, hx + hr * .8, hy - hr * .3], 180, 360, fill=acc, outline=ink, width=ow)
+    im.resize((W, H), Image.LANCZOS).save(out)
+
+
+def mock_object(look: str, cols: list, out: Path, W: int, H: int, key=KEY_GREEN):
+    """A simple procedural prop: a pot, a cloud, a box or a ball; a friendly face only if the look asks for one."""
+    S = 2
+    im = Image.new("RGB", (W * S, H * S), key)
+    d = ImageDraw.Draw(im)
+    ink, ow = (45, 35, 60), 9 * S
+    U = W * S / 768
+    cx, cy = W * S // 2, int(H * S * .62)
+    col = cols[0]
+    if "cloud" in look:
+        col = (245, 248, 255) if "white" in look or len(cols) == 0 else col
+        for dx, dy, r in ((-170, 40, 150), (0, -40, 210), (170, 40, 150), (0, 90, 160)):
+            d.ellipse([cx + (dx - r) * U, cy + (dy - r) * U, cx + (dx + r) * U, cy + (dy + r) * U], fill=col,
+                      outline=ink, width=ow)
+        for dx, dy, r in ((-170, 40, 140), (0, -40, 200), (170, 40, 140), (0, 90, 150)):
+            d.ellipse([cx + (dx - r) * U, cy + (dy - r) * U, cx + (dx + r) * U, cy + (dy + r) * U], fill=col)
+    elif "pot" in look or "jar" in look or "vase" in look:
+        d.ellipse([cx - 230 * U, cy - 180 * U, cx + 230 * U, cy + 260 * U], fill=col, outline=ink, width=ow)
+        d.rounded_rectangle([cx - 110 * U, cy - 320 * U, cx + 110 * U, cy - 140 * U], int(30 * U), fill=col,
+                            outline=ink, width=ow)
+        d.ellipse([cx - 140 * U, cy - 350 * U, cx + 140 * U, cy - 290 * U], fill=tuple(max(0, v - 50) for v in col),
+                  outline=ink, width=ow)
+        d.arc([cx - 200 * U, cy - 60 * U, cx + 200 * U, cy + 120 * U], 20, 160, fill=tuple(max(0, v - 40) for v in col),
+              width=int(14 * U))
+    else:
+        d.rounded_rectangle([cx - 220 * U, cy - 220 * U, cx + 220 * U, cy + 220 * U], int(60 * U), fill=col,
+                            outline=ink, width=ow)
+    if any(w in look for w in ("face", "smil", "eyes", "happy", "friendly")):
+        for ex in (-70, 70):
+            d.ellipse([cx + (ex - 34) * U, cy - 40 * U, cx + (ex + 34) * U, cy + 28 * U], fill=(30, 25, 40))
+            d.ellipse([cx + (ex - 8) * U, cy - 30 * U, cx + (ex + 12) * U, cy - 10 * U], fill=(255, 255, 255))
+        d.arc([cx - 60 * U, cy + 10 * U, cx + 60 * U, cy + 90 * U], 20, 160, fill=ink, width=7 * S)
     im.resize((W, H), Image.LANCZOS).save(out)
 
 
 def mock_background(look: str, out: Path, W: int, H: int):
     look = " " + " ".join(re.findall(r"[a-z]+", (look or "").lower())) + " "
     rnd = random.Random(look)
-    night = any(f" {w}" in look for w in ("night", "moon", "star", "dark", "bedroom"))
+    night = any(f" {w}" in look for w in ("night", "moon", "starry", "dark"))
+    water = any(f" {w}" in look for w in ("underwater", "under the sea", "ocean floor", "coral"))
+    if water:
+        night = False
     S = 2
     im = Image.new("RGB", (W * S, H * S))
     d = ImageDraw.Draw(im)
     top, bottom = ((20, 30, 90), (70, 70, 160)) if night else ((95, 180, 255), (200, 235, 255))
+    if water:
+        top, bottom = (20, 110, 190), (60, 190, 220)
     for y in range(H * S):
         t = y / (H * S)
         d.line([(0, y), (W * S, y)], fill=tuple(int(a + (b - a) * t) for a, b in zip(top, bottom)))
@@ -328,6 +392,10 @@ def mock_background(look: str, out: Path, W: int, H: int):
             x, y, r = rnd.uniform(0, W * S), rnd.uniform(0, H * S * .55), rnd.uniform(2, 5) * U
             d.ellipse([x - r, y - r, x + r, y + r], fill=(255, 250, 200))
         d.ellipse([W * S * .65, 120 * U, W * S * .65 + 150 * U, 270 * U], fill=(255, 240, 170))
+    elif water:
+        for _ in range(40):
+            x, y, r = rnd.uniform(0, W * S), rnd.uniform(0, H * S * .65), rnd.uniform(6, 18) * U
+            d.ellipse([x - r, y - r, x + r, y + r], outline=(200, 240, 255), width=int(3 * U))
     else:
         d.ellipse([W * S * .7, 90 * U, W * S * .7 + 160 * U, 250 * U], fill=(255, 220, 80))
         for _ in range(3):
@@ -336,17 +404,22 @@ def mock_background(look: str, out: Path, W: int, H: int):
                 r = rnd.uniform(40, 70) * U
                 d.ellipse([x + k * 60 * U - r, y - r, x + k * 60 * U + r, y + r], fill=(255, 255, 255))
     hill = (70, 160, 90) if not night else (40, 80, 70)
+    if water:
+        hill = (230, 110, 140)  # coral
     for k in range(3):
         y0 = H * S * (.5 + k * .06)
         d.ellipse([-W * S * .3 + k * 300 * U, y0, W * S * .9 + k * 300 * U, y0 + 700 * U],
                   fill=tuple(max(0, v - k * 15) for v in hill))
     ground = (110, 200, 90) if not night else (50, 100, 70)
-    if any(f" {w} " in look or f" {w}s " in look for w in ("room", "bedroom", "house", "home", "kitchen", "school", "classroom")):
+    if water:
+        ground = (235, 215, 160)
+    if any(f" {w} " in look or f" {w}s " in look for w in ("room", "bedroom", "bathroom", "house", "home", "kitchen", "school",
+                                                                            "classroom", "palace", "hall", "court")):
         d.rectangle([0, 0, W * S, H * S * .66], fill=(255, 230, 190) if not night else (90, 80, 140))
         d.rectangle([W * S * .15, H * S * .18, W * S * .5, H * S * .4], fill=top, outline=(150, 100, 60), width=12 * S)
         ground = (200, 150, 100)
     d.rectangle([0, H * S * .66, W * S, H * S], fill=ground)
-    if any(f" {w}" in look for w in ("river", "lake", "pond", "water", "sea ")):
+    if not water and any(f" {w}" in look for w in ("river", "lake", "pond", "water", "sea ")):
         d.polygon([(0, H * S * .72), (W * S, H * S * .69), (W * S, H * S * .8), (0, H * S * .84)], fill=(70, 160, 240))
     if any(f" {w}" in look for w in ("forest", "jungle", "tree", "garden", "park", "orchard")):
         for x in (60, 240, 600, 720):

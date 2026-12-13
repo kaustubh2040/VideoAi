@@ -24,8 +24,7 @@ def voice_for(cfg: dict, story: dict, speaker: str) -> dict:
 
 def _tts_cfg(v: dict, story_band: str) -> dict:
     rate = tts._num(v.get("rate", "+0%"))
-    if story_band == "3-5":
-        rate -= 6  # toddlers need a slower voice
+    rate += {"3-5": -10, "7-12": 6}.get(story_band, 0)  # toddlers hear slower speech, older kids a bit faster
     return {"channel": {"voice": v.get("voice", "hi-IN-SwaraNeural"), "voice_rate": f"{rate:+d}%",
                         "voice_pitch": v.get("pitch", "+0Hz"), "vary_delivery": True},
             "voice": {"expressive_phrasing": True}, "render": {"scene_gap_seconds": 0.0}}

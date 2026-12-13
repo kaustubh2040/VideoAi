@@ -44,6 +44,34 @@ def safe_text(s: str, limit: int = 60) -> str:
     return re.sub(r"\s+", " ", s).strip()[:limit]
 
 
+def text_width(s: str, size: float) -> float:
+    """Rough drawn width of bold Hindi/Latin text (Nirmala UI / Mukta): about half the font size per letter,
+    vowel signs and the virama take almost no room."""
+    narrow = sum(1 for ch in s if "\u093E" <= ch <= "\u094D" or ch in "\u0901\u0902\u0903\u093C")
+    return (len(s) - narrow * .75) * size * .52
+
+
+def fit(s: str, size: float, width: float, lines: int = 2, min_size: float = .62) -> tuple[list[str], float]:
+    """Split text into at most `lines` balanced lines no wider than `width`, shrinking the font if needed."""
+    words = s.split()
+    size0 = size
+    while True:
+        rows: list[str] = []
+        for w in words:
+            if rows and text_width(rows[-1] + " " + w, size) <= width:
+                rows[-1] += " " + w
+            else:
+                rows.append(w)
+        if len(rows) > 1 and len(rows) <= lines:  # balance: move words down while the top line is much longer
+            while len(rows) == 2 and len(rows[0].split()) > 1 and \
+                    text_width(rows[0], size) - text_width(rows[1], size) > text_width(rows[0].split()[-1], size) * 1.5:
+                head, last = rows[0].rsplit(" ", 1)
+                rows = [head, last + " " + rows[1]]
+        if (len(rows) <= lines and all(text_width(r, size) <= width for r in rows)) or size <= size0 * min_size:
+            return rows[:lines], size
+        size *= .92
+
+
 # ---------------------------------------------------------------- shapes (centred on 0,0)
 def _n(v: float) -> str:
     return str(round(v))
@@ -165,9 +193,17 @@ class Board:
         self.ev(layer, a, b, rf"\an7\move({_n(x0)},{_n(y0)},{_n(x1)},{_n(y1)},{t0},{t1})\p1\bord{bord}\shad0\3c{bcol}"
                              rf"\1c{colour}\1a{alpha}\fad({fad[0]},{fad[1]}){extra}", path + r"{\p0}")
 
-    def text(self, layer, a, b, x, y, txt, size, colour=WHITE, *, outline=6, ocol=INK, extra="", an=5, fad=(140, 180)):
+    def text(self, layer, a, b, x, y, txt, size, colour=WHITE, *, outline=6, ocol=INK, extra="", an=5, fad=(140, 180),
+             width=None, lines=2):
+        """Text centred on (x, y). With `width`, long text wraps onto up to `lines` lines and shrinks to fit."""
+        body = safe_text(txt, 200)
+        if width:
+            rows, size = fit(body, size, width, lines)
+            body = r"\N".join(rows)
+        else:
+            body = body[:60]
         self.ev(layer, a, b, rf"\an{an}\pos({_n(x)},{_n(y)})\fn{self.font}\fs{_n(size)}\b1\bord{outline}\shad2"
-                             rf"\1c{colour}\3c{ocol}\4c&H50000000&\fad({fad[0]},{fad[1]}){extra}", safe_text(txt))
+                             rf"\1c{colour}\3c{ocol}\4c&H50000000&\fad({fad[0]},{fad[1]}){extra}", body)
 
 
 def pop(ms: int = 260, over: int = 118) -> str:
@@ -184,8 +220,8 @@ def wobble(dur: float, deg: float = 8, period: float = .5) -> str:
     return "".join(out)
 
 
-def pulse(dur: float, lo: int = 92, hi: int = 108, period: float = .6) -> str:
-    out, t, up = [], 0.0, True
+def pulse(dur: float, lo: int = 92, hi: int = 108, period: float = .6, start: float = 0.0) -> str:
+    out, t, up = [], start, True
     while t < dur:
         v = hi if up else lo
         out.append(rf"\t({int(t * 1000)},{int((t + period / 2) * 1000)},\fscx{v}\fscy{v})")
@@ -530,7 +566,7 @@ def _fireworks(B, a, b, x, y, R):
                      circle(9 * z), col, extra=r"\blur1", fad=(0, 500))
 
 
-@asset("glitter_rain", "magic", "full", "sparkle", ("सोना", "सुनहरा", "चमचमा"), "Glitter rain")
+@asset("glitter_rain", "magic", "full", "sparkle", ("सुनहरा", "सुनहरी", "चमचमा"), "Glitter rain")
 def _glitter(B, a, b, x, y, R):
     z = B.z
     for k in range(36):
@@ -602,31 +638,113 @@ def _countdown(B, a, b, x, y, R):
 def _quiz(B, a, b, x, y, R, prompt="", options=(), right=-1, reveal_at=None):
     z = B.z
     w, h = 900 * z, (330 if options else 230) * z
-    B.shape(62, a, b, x, y, rrect(w, h, 42 * z), WHITE, bord=8 * z, bcol=PURPLE, extra=pop(300, 108))
+    breathe = pulse(b - a, 98, 102, 1.0, start=.4)  # the card gently breathes while the child thinks
+    B.shape(62, a, b, x, y, rrect(w, h, 42 * z), WHITE, bord=8 * z, bcol=PURPLE, extra=pop(300, 108) + breathe)
     B.shape(63, a, b, x, y - h / 2, rrect(150 * z, 56 * z, 28 * z), PURPLE, extra=pop(300, 108))
     B.text(64, a, b, x, y - h / 2, "सवाल", 40 * z, WHITE, outline=0, extra=pop(300, 108))
-    B.text(64, a, b, x, y - (60 if options else 10) * z, prompt, 66 * z, INK, outline=0, extra=pop(320, 108))
+    B.text(64, a, b, x, y - (60 if options else 10) * z, prompt, 66 * z, INK, outline=0, extra=pop(320, 108),
+           width=820 * z, lines=1 if options else 2)
     for k, opt in enumerate(list(options)[:2]):
         ox = x + (-215 if k == 0 else 215) * z
         oy = y + 85 * z
         col = (SKY, PINK)[k]
         B.shape(63, a + .2, b, ox, oy, rrect(390 * z, 96 * z, 48 * z), col, bord=5 * z, bcol=INK, extra=pop(260))
-        B.text(64, a + .2, b, ox, oy, f"{'AB'[k]}. {opt}", 46 * z, INK, outline=0, extra=pop(260))
+        B.text(64, a + .2, b, ox, oy, f"{'AB'[k]}. {opt}", 46 * z, INK, outline=0, extra=pop(260), width=350 * z, lines=1)
         if reveal_at is not None and k == right:
             B.shape(65, reveal_at, b, ox, oy, rrect(400 * z, 106 * z, 53 * z), GREEN, alpha="&HFF&", bord=9 * z,
                     bcol=GREEN, extra=pulse(b - reveal_at, 96, 106, .4), fad=(0, 100))
 
 
 @asset("count_numbers", "interaction", "full", "pop", ("गिनो", "गिनती", "कितने"), "Numbers popping as kids count")
-def _count(B, a, b, x, y, R, n=3, spots=None):
+def _count(B, a, b, x, y, R, n=3, spots=None, step=None):
     z = B.z
     spots = spots or [(B.W * (k + 1) / (n + 1), y) for k in range(n)]
-    step = min(.7, (b - a) / max(1, n + 1))
+    step = step or min(.7, (b - a) / max(1, n + 1))
     for k in range(n):
         sx, sy = spots[k % len(spots)]
         t0 = a + k * step
         B.shape(66, t0, b, sx, sy, circle(56 * z), PARTY[k % len(PARTY)], bord=6 * z, bcol=WHITE, extra=pop(220, 130))
         B.text(67, t0, b, sx, sy + 2 * z, str(k + 1), 76 * z, WHITE, outline=5 * z, extra=pop(220, 130))
+
+
+# things a child can count on screen; the writer names one, or we guess it from the question's words
+COUNT_ITEMS = ("pebble", "apple", "star", "fish", "flower", "balloon", "ball", "banana", "egg", "heart", "leaf", "mango")
+ITEM_WORDS = {"कंकड़": "pebble", "पत्थर": "pebble", "सेब": "apple", "तार": "star", "मछ": "fish", "फूल": "flower",
+              "गुब्बार": "balloon", "गेंद": "ball", "केल": "banana", "अंड": "egg", "दिल": "heart", "पत्त": "leaf",
+              "आम": "mango"}
+
+
+def guess_item(*texts: str) -> str:
+    """The countable thing a Hindi question talks about ("कितने कंकड़?" -> pebble); a star when unsure."""
+    for t in texts:
+        for w, item in ITEM_WORDS.items():
+            if t and _hit(w, t):
+                return item
+    return "star"
+
+
+def _item(B, layer, a, b, x, y, item, k, extra):
+    """One countable thing, about 110 px tall at 1080x1920, sitting on (x, y)."""
+    z = B.z
+    s = 52 * z
+    if item == "pebble":
+        B.shape(layer, a, b, x, y - s * .55, ellipse(s * 1.05, s * .62), (GREY, C("#9AA3B0"), C("#C9CED6"))[k % 3],
+                bord=4 * z, extra=extra)
+        B.shape(layer + 1, a, b, x - s * .35, y - s * .8, ellipse(s * .28, s * .14), WHITE, alpha="&H70&", extra=extra)
+    elif item in ("apple", "mango"):
+        body = RED if item == "apple" else C("#FFB627")
+        B.shape(layer, a, b, x, y - s, circle(s * .9), body, bord=4 * z, extra=extra)
+        B.shape(layer + 1, a, b, x + s * .3, y - s * 2.0, leaf(s * .55), GREEN, bord=3 * z, extra=extra)
+        B.shape(layer + 1, a, b, x - s * .35, y - s * 1.3, ellipse(s * .2, s * .12), WHITE, alpha="&H60&", extra=extra)
+    elif item == "star":
+        B.shape(layer, a, b, x, y - s, star(s * 1.0), YELLOW, bord=4 * z, bcol=ORANGE, extra=extra)
+    elif item == "heart":
+        B.shape(layer, a, b, x, y - s * 1.1, heart(s * 1.6), PINK, bord=4 * z, extra=extra)
+    elif item == "fish":
+        col = (ORANGE, SKY, PINK)[k % 3]
+        B.shape(layer, a, b, x + s * .8, y - s * .7, poly([(0, 0), (s * .7, -s * .5), (s * .7, s * .5)]), col, bord=4 * z,
+                extra=extra)
+        B.shape(layer + 1, a, b, x, y - s * .7, ellipse(s * 1.0, s * .6), col, bord=4 * z, extra=extra)
+        B.shape(layer + 2, a, b, x - s * .45, y - s * .85, circle(s * .13), INK, extra=extra)
+    elif item == "flower":
+        for j in range(5):
+            ang = math.radians(j * 72 - 90)
+            B.shape(layer, a, b, x + math.cos(ang) * s * .55, y - s * 1.1 + math.sin(ang) * s * .55, circle(s * .38),
+                    (PINK, PURPLE, RED)[k % 3], bord=3 * z, extra=extra)
+        B.shape(layer + 1, a, b, x, y - s * 1.1, circle(s * .32), YELLOW, bord=3 * z, extra=extra)
+    elif item == "balloon":
+        col = PARTY[k % len(PARTY)]
+        B.shape(layer, a, b, x, y - s * .2, rrect(3 * z, s * 1.0, 1 * z), INK, extra=extra)
+        B.shape(layer + 1, a, b, x, y - s * 1.5, ellipse(s * .75, s * .92), col, bord=4 * z, extra=extra)
+    elif item == "ball":
+        B.shape(layer, a, b, x, y - s * .85, circle(s * .85), PARTY[k % len(PARTY)], bord=4 * z, extra=extra)
+        B.shape(layer + 1, a, b, x, y - s * .85, rrect(s * 1.7, s * .3, s * .15), WHITE, extra=extra)
+    elif item == "banana":
+        B.shape(layer, a, b, x, y - s * .7, crescent(s * .9), YELLOW, bord=4 * z, extra=extra + r"\frz-120")
+    elif item == "egg":
+        B.shape(layer, a, b, x, y - s * .95, ellipse(s * .68, s * .9), C("#FFF8E7"), bord=4 * z, extra=extra)
+    else:  # leaf
+        B.shape(layer, a, b, x, y - s * .9, leaf(s * 1.4), (GREEN, LIME, C("#2E9E4A"))[k % 3], bord=3 * z, extra=extra)
+
+
+@asset("count_items", "interaction", "ground", "pop", (), "Things to count, popping in one by one")
+def _count_items(B, a, b, x, y, R, n=3, item="star", spots=None):
+    z = B.z
+    spots = spots or item_spots(n, B.W, B.H)
+    step = min(.45, max(.18, (b - a) * .25 / max(1, n)))
+    for k in range(n):
+        sx, sy = spots[k]
+        _item(B, 64, a + k * step, b, sx, sy, item, k, pop(240, 126) + wobble(b - a, 7, .8 + .1 * (k % 3)))
+
+
+def item_spots(n: int, W: int, H: int) -> list[tuple[float, float]]:
+    """Where n countable things sit: one row low on the screen (two rows for more than five), clear of the captions."""
+    rows = [list(range(n))] if n <= 5 else [list(range((n + 1) // 2)), list(range((n + 1) // 2, n))]
+    out = []
+    for r, row in enumerate(rows):
+        for j, _ in enumerate(row):
+            out.append((W * (j + 1) / (len(row) + 1), H * (.905 if len(rows) == 1 else (.88 + r * .075))))
+    return out
 
 
 @asset("find_circle", "interaction", "speaker", "ding", ("ढूँढो", "ढूंढो", "कहाँ है", "कहां है"), "Pulsing find-it circle")
@@ -644,7 +762,8 @@ def _repeat(B, a, b, x, y, R, phrase=""):
     B.shape(62, a, b, x, y, rrect(880 * z, 220 * z, 110 * z), C("#FFF4D6"), bord=8 * z, bcol=ORANGE, extra=pop(300, 108))
     B.shape(62, a, b, x - 260 * z, y + 120 * z, poly([(0, 0), (60 * z, 0), (-20 * z, 70 * z)]), C("#FFF4D6"), bord=0)
     B.text(64, a, b, x, y - 50 * z, "बोलो मेरे साथ!", 44 * z, ORANGE, outline=0, extra=pop(300, 108))
-    B.text(64, a + .15, b, x, y + 30 * z, phrase, 64 * z, INK, outline=0, extra=pop(320, 112) + pulse(b - a - .2, 97, 104, .7))
+    B.text(64, a + .15, b, x, y + 30 * z, phrase, 64 * z, INK, outline=0, extra=pop(320, 112) + pulse(b - a - .2, 97, 104, .7),
+           width=800 * z, lines=2)
 
 
 @asset("think_cloud", "interaction", "head", "pop", ("सोचो", "सोचते", "सोच"), "Thought cloud")
@@ -806,13 +925,14 @@ def _speed(B, a, b, x, y, R):
 @asset("title_ribbon", "frame", "card", "whoosh", (), "Story title ribbon")
 def _ribbon(B, a, b, x, y, R, text_=""):
     z = B.z
-    w = min(980 * z, max(560 * z, len(safe_text(text_)) * 34 * z))
+    w = min(980 * z, max(560 * z, text_width(safe_text(text_, 200), 58 * z) + 90 * z))
     for side in (-1, 1):
         B.shape(70, a, b, x + side * (w / 2 + 10 * z), y + 22 * z,
                 poly([(0, -44 * z), (side * 80 * z, -44 * z), (side * 50 * z, 0), (side * 80 * z, 44 * z), (0, 44 * z)]),
                 C("#C2185B"), extra=pop(300))
     B.shape(71, a, b, x, y, rrect(w, 110 * z, 20 * z), PINK, bord=6 * z, bcol=C("#C2185B"), extra=pop(300, 106))
-    B.text(72, a, b, x, y, text_, 58 * z, WHITE, outline=5 * z, ocol=C("#C2185B"), extra=pop(320, 106))
+    B.text(72, a, b, x, y, text_, 58 * z, WHITE, outline=5 * z, ocol=C("#C2185B"), extra=pop(320, 106), width=w - 50 * z,
+           lines=1)
 
 
 @asset("moral_card", "frame", "card", "chime", ("सीख",), "Lesson card")
@@ -821,7 +941,7 @@ def _moral(B, a, b, x, y, R, text_=""):
     B.shape(70, a, b, x, y, rrect(940 * z, 260 * z, 50 * z), C("#FFF8E1"), bord=9 * z, bcol=GOLD, extra=pop(320, 106))
     B.shape(71, a, b, x, y - 130 * z, rrect(220 * z, 70 * z, 35 * z), GOLD, extra=pop(320, 106))
     B.text(72, a, b, x, y - 130 * z, "सीख", 48 * z, WHITE, outline=4 * z, ocol=ORANGE, extra=pop(320, 106))
-    B.text(72, a + .15, b, x, y + 20 * z, text_, 56 * z, INK, outline=0, extra=pop(340, 106))
+    B.text(72, a + .15, b, x, y + 25 * z, text_, 56 * z, INK, outline=0, extra=pop(340, 106), width=860 * z, lines=2)
     for dx in (-430, 430):
         B.shape(73, a + .3, b, x + dx * z, y - 110 * z, star(34 * z), YELLOW, bord=3 * z, bcol=ORANGE,
                 extra=pop(240) + wobble(b - a, 12, 1.0))
@@ -830,7 +950,8 @@ def _moral(B, a, b, x, y, R, text_=""):
 @asset("the_end", "frame", "card", "tada", ("शुभ रात्रि", "फिर मिलेंगे"), "Goodbye card")
 def _end(B, a, b, x, y, R, text_="फिर मिलेंगे!"):
     z = B.z
-    B.text(72, a, b, x, y, text_, 96 * z, YELLOW, outline=9 * z, ocol=PURPLE, extra=pop(320, 112) + pulse(b - a, 96, 104, .8))
+    B.text(72, a, b, x, y, text_, 96 * z, YELLOW, outline=9 * z, ocol=PURPLE, extra=pop(320, 112) + pulse(b - a, 96, 104, .8),
+           width=900 * z, lines=2)
     for k in range(6):
         ang = math.radians(k * 60)
         B.shape(71, a + .2, b, x + math.cos(ang) * 330 * z, y + math.sin(ang) * 110 * z, star(28 * z),
@@ -847,12 +968,23 @@ MOOD_ASSET = {"surprised": "surprise_marks", "funny": "laugh_lines", "sleepy": "
               "sad": "sweat_drop", "curious": "question_bounce", "proud": "sparkle", "happy": "hearts"}
 
 
+_LETTER = r"\w\u0900-\u097F"
+
+
+def _hit(word: str, line: str) -> bool:
+    """The trigger starts a word in the line (so "सो" does not fire inside "सोचो"). Words of 2 letters or fewer
+    must also end there; longer ones may carry a Hindi ending ("चमक" fires on "चमकीले")."""
+    w = re.escape(word)
+    tail = rf"(?![{_LETTER}])" if len(word) <= 2 else ""
+    return re.search(rf"(?<![{_LETTER}]){w}{tail}", line) is not None
+
+
 def triggered(line: str) -> list[str]:
     """Assets whose Hindi trigger words appear in a spoken line, most specific first."""
     hits = []
     for a in CATALOG.values():
         for w in a.triggers:
-            if w and w in line and a.id not in hits:
+            if w and _hit(w, line) and a.id not in hits:
                 hits.append(a.id)
                 break
     return hits

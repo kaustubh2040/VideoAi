@@ -25,6 +25,19 @@ from PIL import Image, ImageDraw, ImageFilter, ImageOps
 # no black console window flashing up for every scene on Windows
 _NO_WINDOW = {"creationflags": 0x08000000} if os.name == "nt" else {}
 
+FLOATY = ("cloud", "balloon", "kite", "moon", "bubble", "butterfly")
+def floating_ids(story: dict) -> set:
+    """Objects that float in the air (a cloud, a balloon, a kite)."""
+    return {c["id"] for c in story.get("cast", []) if c.get("kind") == "object"
+            and any(w in (c.get("look") or "").lower() for w in FLOATY)}
+
+
+def is_flying(story: dict, o: dict) -> bool:
+    """True when this character is drawn up in the air in this scene (overlays must follow it)."""
+    return o["action"] == "fly" or (o["id"] in floating_ids(story) and o["action"] in ("idle", "nod", "think", "wave", "bounce"))
+
+
+X3 = {"left": .19, "center": .5, "right": .81}  # wider spacing for three characters
 FLOOR = 0.775      # feet line as a share of the frame height
 X = {"left": 0.26, "center": 0.5, "right": 0.74}
 HEIGHT = {"small": 0.29, "medium": 0.36, "big": 0.43}
@@ -51,19 +64,63 @@ def layout(scene: dict, sprites: dict, W: int, H: int) -> dict:
             continue
         sw, sh = sp["size"]
         want_h = HEIGHT.get(sp.get("cast_size", "medium"), .36) * H
-        max_w = (.46 if n >= 2 else .7) * W
+        max_w = (.3 if n >= 3 else .46 if n == 2 else .7) * W  # three friends must not hide each other
         s = min(want_h / sh, max_w / sw)
-        x = X.get(o["pos"], .5) * W if n > 1 else W * .5
+        x = (X3 if n >= 3 else X).get(o["pos"], .5) * W if n > 1 else W * .5
         out[o["id"]] = (x, FLOOR * H, sw * s, sh * s, s)
     return out
 
 
+CAM_Y = 0.52      # the camera's resting height as a share of the frame height
+SHOTS = {"wide": 1.0, "medium": 1.16, "close": 1.34}
+BG_COVER = 1.14   # the background is drawn this much bigger than the frame, so the camera can move
+
+
+def _shot_kind(sc: dict, prev: dict | None, k: int, lay: dict) -> str:
+    spk = sc["speaker"] if sc["speaker"] in lay else None
+    if k == 0 or sc.get("interaction") or (prev and prev["place"] != sc["place"]) or not lay:
+        return "wide"  # opening, arriving somewhere new, questions: everything must be visible
+    if spk and sc.get("mood") in ("sad", "surprised", "proud", "brave", "excited", "funny") and len(lay) <= 2:
+        return "close"  # a character's feelings
+    if spk or sc["beat"] in ("moral", "celebrate"):
+        return "medium"
+    return "wide" if k % 2 else "medium"
+
+
+def plan_shots(scenes: list[dict], sprites: dict, W: int, H: int) -> list[dict]:
+    """One framing per scene, chosen from the story alone so any story gets variety (wide, medium, close),
+    never the same tight shot twice in a row. Overlays use the same plan, so they stay on the characters."""
+    out: list[dict] = []
+    for k, sc in enumerate(scenes):
+        lay = layout(sc, sprites, W, H)
+        kind = _shot_kind(sc, scenes[k - 1] if k else None, k, lay)
+        if out and kind != "wide" and out[-1]["kind"] == kind:
+            kind = "medium" if kind == "close" else "wide"
+        z = SHOTS[kind]
+        spk = sc["speaker"] if sc["speaker"] in lay else None
+        focus = lay[spk][0] if spk else (sum(v[0] for v in lay.values()) / len(lay) if lay else W / 2)
+        if kind == "medium" and len(lay) > 1:  # a medium shot frames the whole group, so nobody is cut in half
+            focus = sum(v[0] for v in lay.values()) / len(lay)
+        half = W / (2 * z)
+        room = BG_COVER * W / 2 - half - 24
+        cx = min(max(focus, W / 2 - room), W / 2 + room) if z > 1 else W / 2
+        out.append({"kind": kind, "zoom": z, "cx": cx})
+    return out
+
+
+def to_screen(x: float, y: float, cam: dict, W: int, H: int) -> tuple[float, float]:
+    """World point -> screen point for a resting camera (used to line the overlays up with the characters)."""
+    z = cam.get("zoom", 1.0)
+    return (x - cam.get("cx", W / 2)) * z + W / 2, (y - H * CAM_Y) * z + H / 2
+
+
 # ---------------------------------------------------------------- actions
-def motion(action: str, t: float, dur: float, face: int, ph: float) -> dict:
+def motion(action: str, t: float, dur: float, face: int, ph: float, still: bool = False) -> dict:
     """Pose offsets at time t (seconds into the scene). dx, dy in units of the character's height."""
     m = {"dx": 0.0, "dy": 0.0, "sx": 1.0, "sy": 1.0, "rot": 0.0, "alpha": 1.0, "flip": False}
     br = math.sin(2 * math.pi * (t / 2.3 + ph))
-    m["sy"], m["sx"] = 1 + .012 * br, 1 - .006 * br  # breathing, always on
+    if not still:  # living things breathe; a pot or a cloud does not
+        m["sy"], m["sx"] = 1 + .012 * br, 1 - .006 * br
     if action == "hop":
         p = ((t + ph) % .62) / .62
         m["dy"] = -.09 * math.sin(math.pi * p)
@@ -139,9 +196,9 @@ def motion(action: str, t: float, dur: float, face: int, ph: float) -> dict:
     elif action == "wave":
         m["rot"] = 4 * math.sin(t * 5)
         m["dy"] = -.015 * abs(math.sin(t * 5))
-    elif action == "think":
-        m["rot"] = 5 * ease(t / .6) * face
-        m["dy"] = -.01 * math.sin(t * 1.5)
+    elif action == "think":  # head tilt plus a gentle sway, so a thinking pause never looks frozen
+        m["rot"] = (5 * ease(t / .6) + 3 * math.sin(t * 2.2 + ph * 6)) * face
+        m["dy"] = -.018 * abs(math.sin(t * 2.2 + ph * 6))
     elif action == "fly":
         m["dy"] = -.22 - .04 * math.sin(t * 2.2 + ph)
         m["rot"] = 3 * math.sin(t * 2.2)
@@ -213,7 +270,7 @@ def render_scene(job: dict) -> str:
     W, H, fps = job["W"], job["H"], job["fps"]
     n = max(1, round(job["duration"] * fps))
     bg = Image.open(job["bg"]).convert("RGB")
-    cover = max(W * 1.14 / bg.width, H * 1.14 / bg.height)
+    cover = max(W * BG_COVER / bg.width, H * BG_COVER / bg.height)
     bg = bg.resize((round(bg.width * cover), round(bg.height * cover)), Image.LANCZOS)
     actors = []
     for a in job["actors"]:
@@ -230,13 +287,17 @@ def render_scene(job: dict) -> str:
     for f in range(n):
         t = f / fps
         # camera
+        zb, cx0 = cam.get("zoom", 1.0), cam.get("cx", W / 2)
         if cam.get("punch"):
-            z = 1.0 + .16 * (1 - ease(t / .9))
+            zk = .16 * (1 - ease(t / .9))
         else:
-            z = 1.0 + cam.get("push", .055) * ease(t / max(1.0, job["duration"]))
+            zk = cam.get("push", .055) * ease(t / max(1.0, job["duration"]))
+        z = zb * (1 + zk)
         fx = cam["fx"]
-        cx = W / 2 + (fx - W / 2) * (z - 1) * 3.0
-        cy = H * .52
+        cx = cx0 + (fx - cx0) * zk * 3.0
+        room = BG_COVER * W / 2 - W / (2 * z) - 16
+        cx = min(max(cx, W / 2 - room), W / 2 + room)
+        cy = H * CAM_Y
         if cam.get("shake") and t < .35:
             cx += 14 * math.sin(t * 70) * (1 - t / .35)
         def S(px, py):  # noqa: E306  world -> screen
@@ -249,14 +310,14 @@ def render_scene(job: dict) -> str:
         frame = bg.transform((W, H), Image.EXTENT, (vx0, vy0, vx0 + W / z, vy0 + H / z), Image.BILINEAR).convert("RGBA")
         # characters
         for a in sorted(actors, key=lambda a: a["layer"]):
-            m = motion(a["action"], t, job["duration"], a["face"], a["phase"])
+            m = motion(a["action"], t, job["duration"], a["face"], a["phase"], a.get("still", False))
             talk = 0.0
             for w in a["words"]:
                 if w["start"] <= t <= w["end"]:
                     p = (t - w["start"]) / max(.05, w["end"] - w["start"])
                     talk = math.sin(math.pi * p)
                     break
-            if a.get("listening"):
+            if a.get("listening") and not a.get("still"):
                 m["rot"] += 1.5 * math.sin(t * 2.4)
             m["dy"] -= .025 * talk
             m["sy"] += .03 * talk
@@ -317,6 +378,9 @@ def build_jobs(story: dict, voice: list[dict], sprites: dict, backgrounds: dict,
     from .assets import TRANSITIONS
     wipe_no = 0
     scenes = story["scenes"]
+    shots = plan_shots(scenes, sprites, W, H)
+    objects = {c["id"] for c in story.get("cast", []) if c.get("kind") == "object"}
+    floaty = floating_ids(story)
     for k, (sc, va) in enumerate(zip(scenes, voice)):
         lay = layout(sc, sprites, W, H)
         prev_place = scenes[k - 1]["place"] if k else None
@@ -331,11 +395,17 @@ def build_jobs(story: dict, voice: list[dict], sprites: dict, backgrounds: dict,
             sp = sprites[o["id"]]
             words = [{"start": w_["start"], "end": w_["end"]} for w_ in va["words"] if w_.get("who") == o["id"]]
             action = o["action"]
-            if va.get("pause") and action == "idle":
+            still = o["id"] in objects and not words
+            it = sc.get("interaction") or {}
+            if it.get("type") == "find" and it.get("target") == o["id"] and action in ("hide", "walk_out", "fall", "spin"):
+                action = "peek"  # the child must be able to find it while the question waits
+            if o["id"] in floaty and action in ("idle", "nod", "think", "wave", "bounce"):
+                action = "fly"  # a cloud, a balloon or a kite floats instead of standing on the ground
+            if va.get("pause") and action == "idle" and not still:
                 action = "think"
             actors.append({"sprite": sp["path"], "mirror": (face < 0) != bool(sp.get("flip")), "w": w, "h": h, "x": x,
                            "y": y, "face": face, "action": action, "words": words, "layer": li,
-                           "phase": (hash(o["id"]) % 100) / 100,
+                           "still": still, "phase": (hash(o["id"]) % 100) / 100,
                            "enter_pop": (o["id"] not in seen or (o["id"] not in prev_ids and sc["place"] == prev_place))
                            and action not in ("walk_in", "peek", "hide"),
                            "listening": sc["speaker"] not in ("narrator", o["id"])})
@@ -350,7 +420,7 @@ def build_jobs(story: dict, voice: list[dict], sprites: dict, backgrounds: dict,
             wipe_no += 1
         jobs.append({"W": W, "H": H, "fps": fps, "duration": va["duration"], "bg": str(backgrounds[sc["place"]]),
                      "actors": actors, "out": str(folder / f"clip_{k:02d}.mp4"), "seed": k * 1.7,
-                     "camera": {"punch": k == 0, "fx": fx, "push": .045 if sc.get("interaction") else .06,
+                     "camera": {"punch": k == 0, "fx": fx, "zoom": shots[k]["zoom"], "cx": shots[k]["cx"], "push": .045 if sc.get("interaction") else .06,
                                 "shake": sc.get("mood") == "surprised" or any(o["action"] == "fall" for o in sc["on_stage"])},
                      "wipe_in": wipe_in, "wipe_out": wipe_out})
     return jobs

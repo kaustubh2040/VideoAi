@@ -12,6 +12,7 @@ import json
 import re
 
 from . import safety
+from .assets import COUNT_ITEMS, guess_item
 
 BEATS = ["hook", "meet", "problem", "try", "ask", "twist", "solve", "celebrate", "moral", "goodbye"]
 ACTIONS = ["idle", "hop", "jump", "walk_in", "walk_out", "run", "shake", "nod", "spin", "sleep", "bounce", "hide",
@@ -35,6 +36,15 @@ AGE = {
     "4-8": "Ages 4-8: simple everyday Hindi, 6-11 words per line, one funny moment, one clear lesson.",
     "7-12": "Ages 7-12: lively Hindi, up to 12 words per line, a clever twist or riddle, a smart lesson.",
 }
+
+
+BAND_PACE = {"3-5": 0.84, "4-8": 1.0, "7-12": 1.1}  # toddlers hear slower speech, older kids a bit faster
+
+
+def wps(cfg: dict) -> float:
+    """Spoken words per second for this age band (the voices are slowed or sped up to match)."""
+    base = float(cfg.get("story", {}).get("words_per_second", 1.9))
+    return round(base * BAND_PACE.get(cfg.get("channel", {}).get("age_band", "4-8"), 1.0), 2)
 
 
 def _asset_ids() -> list[str]:
@@ -64,9 +74,10 @@ STORY SHAPE: exactly {story.get('scenes', 10)} scenes, one spoken line each, in 
 - celebrate: joy, dancing, a happy sound.
 - moral: one short line starting with "सीख:" that says the lesson kindly (no lecturing).
 - goodbye: a cheerful question to the child that links back to the hook so the story loops.
-About {story.get('target_seconds', 55)} seconds when read slowly: {round(story.get('target_seconds', 55) * story.get('words_per_second', 1.9))} words in total.
+About {story.get('target_seconds', 55)} seconds when read slowly: {round(story.get('target_seconds', 55) * wps(cfg))} words in total.
 
-CHARACTERS: 1 to 3 characters (plus the narrator). Reuse a character from the CAST LIBRARY when it fits, with
+CHARACTERS: 1 to 3 characters (plus the narrator). If the story turns on one object (a pot, a kite, a cloud),
+add it to the cast too with kind "object" and put it on stage when it matters; objects never speak. Reuse a character from the CAST LIBRARY when it fits, with
 the same id, name and look, so the channel has friends kids recognise. Each new character needs:
  id (latin, lowercase), name (Hindi), kind ({'|'.join(KINDS)}), size ({'|'.join(SIZES)}),
  voice ({'|'.join(VOICE_PRESETS)}), look (ENGLISH: species, colours, one clothing item or accessory; cute,
@@ -82,7 +93,8 @@ EVERY SCENE:
  interaction: null, except in the "ask" scene (and optionally one more), where it is
  {{"type": {'|'.join(INTERACTIONS)}, "prompt": "short Hindi question shown on screen",
    "options": ["A", "B"] (only for choose), "answer": "short Hindi answer shown after the pause",
-   "reveal": "one short Hindi line spoken after the pause", "count": number (only for count),
+   "reveal": "one short Hindi line spoken after the pause", "count": number 2-6 (only for count),
+   "item": what is counted, one of {'|'.join(COUNT_ITEMS)} (only for count; it is drawn on screen),
    "target": character id (only for find)}}.
  Types: {json.dumps(INTERACTIONS, ensure_ascii=False)}
 
@@ -147,7 +159,7 @@ def normalise(story: dict) -> dict:
                      "size": c.get("size") if c.get("size") in SIZES else "medium",
                      "voice": c.get("voice") if c.get("voice") in VOICE_PRESETS else "child",
                      "look": str(c.get("look") or "")[:300]})
-    story["cast"] = cast
+    story["cast"] = cast[:4]
     ids = {c["id"] for c in cast}
     places = []
     for p in story.get("places") or []:
@@ -179,6 +191,11 @@ def normalise(story: dict) -> dict:
                   "options": [str(o)[:30] for o in (it.get("options") or [])][:2] if t == "choose" else [],
                   "count": max(1, min(9, int(it.get("count") or 3))) if t == "count" else 0,
                   "target": it.get("target") if it.get("target") in ids else ""}
+            if t == "count":
+                raw = str(s["interaction"].get("item") or "").lower()
+                it["item"] = raw if raw in COUNT_ITEMS else guess_item(it["prompt"], str(s.get("line") or ""))
+        if it and it["type"] == "find" and it["target"] and it["target"] not in {x["id"] for x in stage}:
+            stage = _spread((stage + [{"id": it["target"], "pos": "right", "action": "peek", "face": "left"}])[-3:])
         scenes.append({"beat": s.get("beat") if s.get("beat") in BEATS else (BEATS[k] if k < len(BEATS) else "solve"),
                        "place": place, "speaker": speaker, "line": str(s.get("line") or "").strip(),
                        "mood": s.get("mood") if s.get("mood") in MOODS else "happy", "on_stage": stage,
@@ -217,15 +234,15 @@ def validate(story: dict, cfg: dict) -> list[str]:
     for c in story.get("cast") or []:
         if len(c.get("look", "")) < 15:
             probs.append(f"give character '{c['id']}' a clear English 'look' (species, colours, one accessory)")
-    wps = float(st.get("words_per_second", 1.9))
+    pace = wps(cfg)
     words = spoken_words(story)
-    secs = words / wps
+    secs = words / pace
     if secs < float(st.get("min_seconds", 35)):
         probs.append(f"story too short ({words} words, about {secs:.0f}s); add warmth and detail to reach "
-                     f"{round(float(st.get('target_seconds', 55)) * wps)} words")
+                     f"{round(float(st.get('target_seconds', 55)) * pace)} words")
     if secs > float(st.get("max_seconds", 80)):
         probs.append(f"story too long ({words} words, about {secs:.0f}s); cut to about "
-                     f"{round(float(st.get('target_seconds', 55)) * wps)} words")
+                     f"{round(float(st.get('target_seconds', 55)) * pace)} words")
     for k, s in enumerate(scenes, 1):
         n = len(_words(s.get("line")))
         if n == 0:
@@ -324,49 +341,9 @@ def write(cfg: dict, idea: dict, cast_library: list[dict], log=print) -> dict:
 
 # ---------------------------------------------------------------- offline story for tests and the mock mode
 def mock_story(idea: dict, cast_library: list[dict] | None = None) -> dict:
-    topic = idea.get("topic", "गोलू और चाँद")
-    return {
-        "title": f"{topic} 🐰"[:60], "title_en": "Golu the bunny and the kind idea", "format": idea.get("format", "fable"),
-        "age_band": "4-8", "moral": "मिलकर काम करें तो हर मुश्किल आसान हो जाती है।",
-        "end_question": "तुम्हारा सबसे अच्छा दोस्त कौन है?",
-        "description": "गोलू खरगोश और टिम्मी कछुए की प्यारी कहानी। सीख: मिलकर काम करें तो हर मुश्किल आसान।",
-        "tags": ["बच्चों की कहानी", "hindi kids story", "kahani", "moral story", "cartoon", "गोलू खरगोश"],
-        "cast": [
-            {"id": "golu", "name": "गोलू खरगोश", "kind": "animal", "size": "medium", "voice": "small_animal",
-             "look": "a small fluffy white bunny with long pink ears and a tiny red scarf"},
-            {"id": "timmy", "name": "टिम्मी कछुआ", "kind": "animal", "size": "medium", "voice": "big_animal",
-             "look": "a friendly green turtle with a round brown shell and small round glasses"},
-        ],
-        "places": [{"id": "forest", "look": "a sunny green forest clearing with mushrooms and flowers"},
-                   {"id": "river", "look": "a bright blue river bank with stones and tall grass under a blue sky"}],
-        "scenes": [
-            {"beat": "hook", "place": "forest", "speaker": "narrator", "line": "अरे! पेड़ पर लाल-लाल सेब?", "mood": "surprised",
-             "on_stage": [{"id": "golu", "pos": "center", "action": "peek", "face": "right"}], "fx": ["surprise_marks", "apple_drop"]},
-            {"beat": "meet", "place": "forest", "speaker": "golu", "line": "मैं हूँ गोलू! मुझे मीठे सेब बहुत पसंद हैं।",
-             "mood": "happy", "on_stage": [{"id": "golu", "pos": "center", "action": "hop", "face": "right"}], "fx": ["hearts"]},
-            {"beat": "problem", "place": "forest", "speaker": "narrator", "line": "पर सेब तो बहुत ऊँची डाल पर लटका था।",
-             "mood": "curious", "on_stage": [{"id": "golu", "pos": "center", "action": "think", "face": "left"}], "fx": ["question_bounce"]},
-            {"beat": "try", "place": "forest", "speaker": "golu", "line": "मैं उछलूँगा! एक, दो, तीन... धप्प!",
-             "mood": "funny", "on_stage": [{"id": "golu", "pos": "center", "action": "jump", "face": "right"}], "fx": ["dizzy_stars"]},
-            {"beat": "ask", "place": "forest", "speaker": "narrator", "line": "बच्चों, बताओ, गोलू अब क्या करे?", "mood": "curious",
-             "on_stage": [{"id": "golu", "pos": "center", "action": "think", "face": "right"}], "fx": ["think_cloud"],
-             "interaction": {"type": "choose", "prompt": "गोलू क्या करे?", "options": ["रोने लगे 😢", "दोस्त को बुलाए 🐢"],
-                             "answer": "दोस्त को बुलाए!", "reveal": "हाँ! सही जवाब, दोस्त को बुलाओ!"}},
-            {"beat": "twist", "place": "forest", "speaker": "timmy", "line": "गोलू, मैं हूँ ना! मेरी पीठ पर चढ़ जाओ।", "mood": "brave",
-             "on_stage": [{"id": "golu", "pos": "left", "action": "idle", "face": "right"},
-                          {"id": "timmy", "pos": "right", "action": "walk_in", "face": "left"}], "fx": ["idea_bulb"]},
-            {"beat": "solve", "place": "forest", "speaker": "narrator", "line": "गोलू चढ़ा, हाथ बढ़ाया, और सेब मिल गया!", "mood": "excited",
-             "on_stage": [{"id": "golu", "pos": "left", "action": "jump", "face": "right"},
-                          {"id": "timmy", "pos": "right", "action": "nod", "face": "left"}], "fx": ["sparkle"]},
-            {"beat": "celebrate", "place": "river", "speaker": "golu", "line": "आधा तुम्हारा, आधा मेरा! चलो नाचें!", "mood": "happy",
-             "on_stage": [{"id": "golu", "pos": "left", "action": "dance", "face": "right"},
-                          {"id": "timmy", "pos": "right", "action": "dance", "face": "left"}], "fx": ["confetti", "music_notes"]},
-            {"beat": "moral", "place": "river", "speaker": "narrator", "line": "सीख: मिलकर काम करें तो हर मुश्किल आसान!", "mood": "proud",
-             "on_stage": [{"id": "golu", "pos": "left", "action": "wave", "face": "right"},
-                          {"id": "timmy", "pos": "right", "action": "wave", "face": "left"}], "fx": ["star_burst"],
-             "interaction": None},
-            {"beat": "goodbye", "place": "river", "speaker": "timmy", "line": "और तुम किसके साथ सेब बाँटोगे?", "mood": "happy",
-             "on_stage": [{"id": "golu", "pos": "left", "action": "bounce", "face": "right"},
-                          {"id": "timmy", "pos": "right", "action": "wave", "face": "left"}], "fx": ["hearts"]},
-        ],
-    }
+    """Practice runs use hand-written sample stories (8 very different ones) instead of the AI."""
+    from .samples import pick
+    story = pick(idea)
+    if idea and idea.get("topic") and idea.get("source") == "your idea":
+        story["title"] = f"{idea['topic']}"[:60]
+    return story

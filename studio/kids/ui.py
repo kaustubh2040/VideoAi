@@ -82,6 +82,16 @@ def _qa_table(meta: dict):
     for c in meta.get("qa", {}).get("checks", []):
         icon = "✅" if c["ok"] else ("❌" if c["hard"] else "⚠️")
         st.write(f"{icon} **{c['check']}**: {c['detail']}")
+    jf = Path(meta.get("folder", "")) / "judge.json"
+    if jf.exists():
+        try:
+            j = json.loads(jf.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        st.write(f"🎬 **Video judge: {j['score']}/100** ({j['verdict']})")
+        for x in j.get("items", []):
+            if not x["ok"]:
+                st.caption(f"⚠️ {x['check']}: {x['detail']}. Fix: {x['fix']}")
 
 
 def tab_review(cfg: dict):
@@ -210,8 +220,8 @@ def tab_setup(cfg: dict):
 
 def render(base_cfg: dict):
     st.title("🧸 Kids Stories Studio")
-    st.caption("v4.5 · simple Hindi stories for ages 3-12 · animated cartoon characters · questions kids answer · "
-               "58 cartoon effects · its own channel, settings and files (the history section is not touched)")
+    st.caption("v4.6 · simple Hindi stories for ages 3-12 · animated cartoon characters · questions kids answer · "
+               "59 cartoon effects · a video judge · its own channel, settings and files (the history section is not touched)")
     cfg = kc.load(base_cfg)
     t1, t2, t3, t4 = st.tabs(["1 · Make a story", "2 · Review & upload", "3 · Characters & effects",
                               "4 · Kids channel & setup"])
