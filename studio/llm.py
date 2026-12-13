@@ -60,6 +60,8 @@ def fix_shape(parsed):
         return {"scenes": dicts}
     if all("claim" in d and "status" in d for d in dicts):
         return {"verdicts": dicts}
+    if all("topic" in d for d in dicts):  # v4.4.1: a bare list of topic ideas
+        return {"ideas": dicts}
     return max(dicts, key=lambda d: len(json.dumps(d, ensure_ascii=False)))
 
 

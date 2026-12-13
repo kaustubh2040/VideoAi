@@ -6,12 +6,12 @@ from pathlib import Path
 
 import streamlit as st
 
-from studio import pipeline
+from studio import pipeline, planner
 from studio.config import OUTPUT, ROOT, load_config
 
 st.set_page_config(page_title="Local Shorts Studio", page_icon="🎬", layout="wide")
 st.title("🎬 Local Shorts Studio")
-st.caption("Shorts v4.4 · viral story formats with loop endings · self-repair doctor · Wikipedia fact checks · daily AI budget · story-first scripts · 20 word-triggered effects · live editing with more cuts and push-ins · edit score · graphics kept off faces · topic edit styles · transitions with sound · maps, clocks & weather effects · evidence-checked facts · one real photo per video · one-click YouTube upload · YouTube-ready checks · timed explainer graphics")
+st.caption("Shorts v4.4.1 · never runs out of topics · viral story formats with loop endings · self-repair doctor · Wikipedia fact checks · daily AI budget · story-first scripts · 20 word-triggered effects · live editing with more cuts and push-ins · edit score · graphics kept off faces · topic edit styles · transitions with sound · maps, clocks & weather effects · evidence-checked facts · one real photo per video · one-click YouTube upload · YouTube-ready checks · timed explainer graphics")
 
 cfg = load_config()
 tab_make, tab_visual, tab_living, tab_queue, tab_youtube, tab_polish, tab_setup = st.tabs([
@@ -39,6 +39,12 @@ with tab_make:
     ch = cfg["channel"]
     st.write(f"**Niche:** {ch['niche']}  ·  **Language:** {ch['language']}  ·  **Voice:** {ch['voice']}")
     st.write("Topics come from `topics.txt` first, then fresh ideas in your niche. Edit `config.toml` to change the channel.")
+    try:
+        _stock = planner.topic_stock(cfg)
+        st.caption(f"Topics left in topics.txt: {_stock['file_left']} of {_stock['file_total']}. After that the AI "
+                   f"suggests new ones, with {_stock['reserve_left']} reserve topics as a backup.")
+    except Exception:
+        pass
     st.caption("One click prepares exactly ONE NEW TOPIC, its script and all images. "
                "You can paint movement before narration and final rendering. No second topic on failure.")
     failed = pipeline.incomplete_preparations()
@@ -82,7 +88,10 @@ with tab_make:
                 done = pipeline.auto_make(cfg, progress=_progress)
         except Exception as exc:
             status.update(label="Auto video stopped", state="error")
-            st.error(f"Auto video failed: {exc}. The prepared topic is kept; resume it above or in tab 3.")
+            if isinstance(exc, planner.NoTopic):
+                st.error(f"Auto video could not start: {exc}.")
+            else:
+                st.error(f"Auto video failed: {exc}. The prepared topic is kept; resume it above or in tab 3.")
             st.code(buf.getvalue()[-6000:])
             st.stop()
         ok = done.get("qa", {}).get("passed")

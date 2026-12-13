@@ -28,9 +28,62 @@ def record(entry: dict) -> None:
     save_history(items)
 
 
+def _norm(s: str) -> str:
+    # v4.4.1: keep Devanagari vowel signs (\W treats them as separators and chops Hindi words apart)
+    return re.sub(r"[^\w\u0900-\u097F]+", " ", str(s).lower()).strip()
+
+
 def _similar(a: str, b: str) -> bool:
-    norm = lambda s: re.sub(r"\W+", " ", s.lower()).strip()
-    return difflib.SequenceMatcher(None, norm(a), norm(b)).ratio() > 0.72
+    return difflib.SequenceMatcher(None, _norm(a), _norm(b)).ratio() > 0.72
+
+
+class NoTopic(RuntimeError):
+    """No new topic could be found. Nothing was prepared, so there is nothing to resume."""
+
+
+def _ideas(data) -> list[dict]:
+    """v4.4.1: read topic ideas from any answer shape: {"ideas": [...]}, {"topics": [...]}, a bare list,
+    one idea object, or plain strings."""
+    if isinstance(data, dict):
+        lists = [v for v in data.values() if isinstance(v, list)]
+        if isinstance(data.get("ideas"), list):
+            items = data["ideas"]
+        elif isinstance(data.get("topic"), str) and data["topic"].strip():
+            items = [data]
+        elif lists:
+            items = max(lists, key=len)
+        else:
+            items = []
+    elif isinstance(data, list):
+        items = data
+    else:
+        items = []
+    out = []
+    for it in items:
+        if isinstance(it, str) and it.strip():
+            out.append({"topic": it.strip()})
+        elif isinstance(it, dict):
+            t = it.get("topic") or it.get("title") or it.get("idea") or ""
+            if isinstance(t, str) and t.strip():
+                out.append({**it, "topic": t.strip()})
+    return out
+
+
+def _file_topics(path) -> list[str]:
+    if not path.exists():
+        return []
+    return [t.strip() for t in path.read_text(encoding="utf-8").splitlines() if t.strip() and not t.strip().startswith("#")]
+
+
+def topic_stock(cfg) -> dict:
+    """How many unused topics are left in topics.txt and in the built-in reserve (shown in the app)."""
+    from . import topic_bank
+    hist = load_history()
+    used = [u for h in hist for u in (h.get("topic", ""), h.get("title", "")) if u]
+    fresh = lambda ts: [t for t in ts if not any(_similar(t, u) for u in used)]
+    listed = _file_topics(ROOT / "topics.txt")
+    return {"file_total": len(listed), "file_left": len(fresh(listed)),
+            "reserve_left": len(fresh(topic_bank.for_niche(cfg)))}
 
 
 # ---------------------------------------------------------------- topics
@@ -49,43 +102,74 @@ def pick_topic(cfg, log=print) -> dict:
     # v2.6: one video a day (the first) may come from today's trends; topics.txt is used for the rest
     try_trend = tc.get("enabled", True) and len(hist_today) < int(tc.get("trend_videos_per_day", 1))
 
-    topics_file = ROOT / "topics.txt"
-    if topics_file.exists() and not try_trend:
-        for line in topics_file.read_text(encoding="utf-8").splitlines():
-            t = line.strip()
-            if t and not t.startswith("#") and not any(_similar(t, u) for u in used if u):
+    is_new = lambda t: t and not any(_similar(t, u) for u in used if u)
+    listed = _file_topics(ROOT / "topics.txt")
+    if not try_trend:
+        for t in listed:
+            if is_new(t):
                 return {"topic": t, "format": fmt, "source": "topics.txt"}
+        if listed:
+            log(f"• topics.txt: all {len(listed)} topics are already used; asking the AI for new ideas")
 
     ch = cfg["channel"]
     trend_block = ""
     if try_trend:
-        from . import trends
-        trend_block = trends.prompt_block(cfg, log)
+        try:
+            from . import trends
+            trend_block = trends.prompt_block(cfg, log)
+        except Exception as exc:  # trends are a bonus; never let them stop the run
+            log(f"• Trends unavailable ({str(exc)[:120]}); using the niche only")
     system = ("You are a YouTube Shorts topic strategist. You pick specific, surprising, factual topics "
               "that a viewer can learn something real from in under a minute.")
-    user = f"""Channel niche: {ch['niche']}
+    rejected: list[str] = []
+    why = []
+    # v4.4.1: two tries on different model chains (cheap checker first, then the writer), then the list, then
+    # the built-in reserve. Each try sees what was rejected, so it does not suggest the same ideas again.
+    for attempt, role in enumerate(("check", "write"), 1):
+        avoid = used[-80:] + rejected[-24:]
+        user = f"""Channel niche: {ch['niche']}
 Audience: {ch.get('audience', '')}
 Story format to use: {fmt}
 {trend_block}
-Already covered (do NOT repeat or closely paraphrase): {json.dumps(used[-80:], ensure_ascii=False)}
-Give 8 fresh, specific topic ideas (a person, event, place, object or decision, never generic),
+Already covered (do NOT repeat or closely paraphrase): {json.dumps(avoid, ensure_ascii=False)}
+Give {8 if attempt == 1 else 12} fresh, specific topic ideas (a person, event, place, object or decision, never generic),
 each verifiable from reputable sources. For "a day in the life" pick only people whose day is described by a
-first-hand account (a traveller, courtier or chronicle). Put the strongest idea first (most curiosity for an Indian viewer).
+first-hand account (a traveller, courtier or chronicle). {"Pick less famous people, places and events than before. " if attempt > 1 else ""}Put the strongest idea first (most curiosity for an Indian viewer).
 Return JSON: {{"ideas": [{{"topic": "...", "angle": "...", "trend": "trending search it ties to, or empty"}}]}}"""
-    data, _, label = llm.generate(cfg, system, user, log=log, role="check")
-    for idea in data.get("ideas", []) if isinstance(data.get("ideas"), list) else []:
-        if isinstance(idea, str):
-            idea = {"topic": idea}
-        t = idea.get("topic", "").strip()
-        if t and not any(_similar(t, u) for u in used if u):
-            return {"topic": t, "angle": idea.get("angle", ""), "format": fmt, "source": label,
-                    "trend": idea.get("trend", "") if isinstance(idea.get("trend"), str) else ""}
-    if try_trend and topics_file.exists():  # nothing new from ideas: fall back to the list
-        for line in topics_file.read_text(encoding="utf-8").splitlines():
-            t = line.strip()
-            if t and not t.startswith("#") and not any(_similar(t, u) for u in used if u):
+        try:
+            data, _, label = llm.generate(cfg, system, user, log=log, role=role)
+        except Exception as exc:
+            why.append(f"the AI was not available ({str(exc)[:160]})")
+            log(f"• Topic ideas, try {attempt}: AI not available: {str(exc)[:160]}")
+            continue
+        ideas = _ideas(data)
+        if not ideas:
+            why.append("the AI answer had no ideas")
+            log(f"• Topic ideas, try {attempt}: the answer had no ideas")
+            continue
+        for idea in ideas:
+            t = idea["topic"]
+            if is_new(t):
+                return {"topic": t, "angle": idea.get("angle", "") if isinstance(idea.get("angle"), str) else "",
+                        "format": fmt, "source": label,
+                        "trend": idea.get("trend", "") if isinstance(idea.get("trend"), str) else ""}
+        rejected += [i["topic"] for i in ideas]
+        why.append(f"all {len(ideas)} AI ideas repeated earlier videos")
+        log(f"• Topic ideas, try {attempt}: all {len(ideas)} ideas repeated earlier videos")
+
+    if try_trend:  # nothing new from ideas: fall back to the list
+        for t in listed:
+            if is_new(t):
                 return {"topic": t, "format": fmt, "source": "topics.txt"}
-    raise RuntimeError("Could not find a new topic; add some to topics.txt")
+    from . import topic_bank
+    reserve = [t for t in topic_bank.for_niche(cfg) if is_new(t)]
+    if reserve:
+        t = random.choice(reserve[:8])
+        log(f"• Using a reserve topic ({len(reserve)} left): {t}")
+        return {"topic": t, "format": fmt, "source": "reserve"}
+    listed_note = (f"all {len(listed)} topics in topics.txt are used" if listed else "topics.txt has no topics")
+    raise NoTopic(f"No new topic found: {listed_note}, and {'; '.join(why) or 'the AI gave no ideas'}. "
+                  "Add a few topics to topics.txt (one per line) and press AUTO again. Nothing was prepared")
 
 
 # ---------------------------------------------------------------- research + plan

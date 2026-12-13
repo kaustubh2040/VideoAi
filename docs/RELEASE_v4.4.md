@@ -76,3 +76,17 @@ want them.
 
 Not tested here: live Gemini and Wikipedia calls (my test machine has no access to them) and running on Windows. The
 first real run on your PC is the true check; the doctor's repair report will show anything that needs a look.
+
+## v4.4.1: the one-click run no longer stops for lack of a topic
+
+"Could not find a new topic" happened when topics.txt was used up and the AI's topic ideas came back in a shape
+the studio didn't read, or all repeated earlier videos. Now:
+
+- topic ideas are read from any answer shape (a list, a different key, plain text lines);
+- if every idea repeats an earlier video, a second, stronger model is asked for less famous ideas, and told which
+  ideas were rejected;
+- if the AI is busy or out of free requests, a built-in reserve of 34 well-documented history topics is used (plus
+  the 14 rahasya topics for the mysteries niche); each is still researched and fact-checked;
+- Hindi titles are compared word by word correctly when checking for repeats;
+- the Make tab shows how many topics are left in topics.txt and in the reserve;
+- if no topic can be found at all, the message says exactly why, and no longer says a topic was prepared.
