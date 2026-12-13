@@ -297,6 +297,15 @@ def parse_ai(raw: dict, fallback: dict) -> dict:
     return out
 
 
+def store_ai(image: Path, raw: dict) -> dict:
+    """v4.4: save marks that came with the image check (one vision request per image instead of two)."""
+    image = Path(image)
+    result = parse_ai(raw, local_analysis(image))
+    result.update({"hash": _image_hash(image), "version": VERSION, "faces_v": FACES_V, "merged_check": True})
+    cache_path(image).write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    return result
+
+
 def analyze(cfg, image: Path, scene: dict | None = None, *, use_ai: bool = True) -> dict:
     """Cached per image. Never raises."""
     image = Path(image)

@@ -152,6 +152,16 @@ def check_video(path: Path, plan: dict, cfg: dict, scene_meta: list[dict], *, ed
     es = edit_score(scene_meta, (edit or {}).get("fx"), (edit or {}).get("styles"))
     add("edit score", es["score"] >= qc.get("min_edit_score", 7.0), es["detail"], blocking=False)
     add("accuracy risk", review.get("accuracy_risk") != "high", str(review.get("accuracy_risk")))
+    # v4.4 viral structure (warnings: they explain a weak result, they never block a video)
+    from . import viral
+    scenes_p = plan.get("scenes") or []
+    if scenes_p:
+        first = viral._first_sentence(scenes_p[0].get("narration", ""))
+        add("hook in first second", len(first.split()) <= 12, f"first sentence {len(first.split())} words",
+            blocking=False)
+        add("loop ending", viral.loops_back(plan) and not viral.CTA.search(scenes_p[-1].get("narration", "")),
+            "last line echoes the hook" if viral.loops_back(plan) else "last line does not echo the hook",
+            blocking=False)
     add("fact research", plan.get("_research", {}).get("grounded", False),
         "grounded with search sources" if plan.get("_research", {}).get("grounded") else
         "not grounded: check facts by hand before publishing", blocking=False)

@@ -38,7 +38,7 @@ class WritingRules(unittest.TestCase):
         orig = llm.generate
         llm.generate = lambda *a, **k: ({"verdicts": [{"claim": "x", "status": "supported"}]}, [], "groq:x")
         try:
-            fc = planner.fact_check({"channel": {"language": "Hindi"}, "llm": {}},
+            fc = planner.fact_check({"channel": {"language": "Hindi"}, "llm": {}, "quality": {"wikipedia_fallback": False}},
                                     {"scenes": [{"narration": "a", "info_card": "1667 • असम"}], "hook_overlay": "h"},
                                     log=lambda *_: None)
         finally:

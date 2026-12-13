@@ -113,8 +113,21 @@ def average_hash(im: Image.Image) -> int:
     return sum(1 << i for i, p in enumerate(px) if p > avg)
 
 
-def vision_issues(cfg, path: Path, prompt: str) -> list[str]:
-    """Free Gemini vision check: modern objects in a historical scene, text, deformities, wrong content."""
+MARK_ADDON = """
+
+ALSO, in the same JSON, mark the picture for the shot director (it illustrates this narration line:
+{narration}). Boxes as box_2d [ymin, xmin, ymax, xmax] normalised 0-1000. Add these keys:
+"subject": {{"label": "2-4 English words", "box_2d": [..]}}, "focus": [{{"label": "...", "box_2d": [..]}}] (at most
+2 details worth a close-up, never the whole picture), "faces": [[..]], "motion": [{{"effect":
+"fire|water|clouds|smoke|flag|light|foliage", "box_2d": [..]}}] (only things that physically move; never people,
+horses, hands or weapons; [] when none), "text_zone": "top|middle|bottom" (band with the least important
+content), "mood": "calm|tense|dramatic|somber|triumphant"."""
+
+
+def vision_issues(cfg, path: Path, prompt: str, narration: str = "") -> list[str]:
+    """Free Gemini vision check: modern objects in a historical scene, text, deformities, wrong content.
+    v4.4: with the narration line, the same request also marks subject, faces, close-up details and moving
+    parts for the shot director, so scene_intel needs no second vision call for this image."""
     if not cfg["images"].get("vision_check", True):
         return ["vision-unverified: checker disabled"]
     if not secret("GEMINI_API_KEY"):
@@ -139,6 +152,10 @@ def vision_issues(cfg, path: Path, prompt: str) -> list[str]:
              "(5) major mismatch to the described period and scene; " + youtube_ready.IMAGE_CHECK +
              " Be strict on obvious violations. "
              'Return JSON only: {"ok": true/false, "problems": ["short description"]}')
+        mark = bool(narration) and cfg.get("intel", {}).get("ai_vision", True) and \
+            cfg.get("intel", {}).get("merge_vision", True)
+        if mark:
+            q += MARK_ADDON.format(narration=narration[:400])
         from . import quota
         model = cfg["llm"].get("gemini_lite_model", "gemini-flash-lite-latest")  # 500/day: keep Flash for writing
         if not quota.acquire(cfg, model):
@@ -157,6 +174,12 @@ def vision_issues(cfg, path: Path, prompt: str) -> list[str]:
         cand = (r.json().get("candidates") or [{}])[0]
         text = "".join(p_.get("text", "") for p_ in cand.get("content", {}).get("parts", []))
         data = json.loads(text[text.find("{"):text.rfind("}") + 1])
+        if mark and data.get("ok", True) and isinstance(data.get("subject"), dict):
+            try:
+                from . import scene_intel
+                scene_intel.store_ai(path, data)
+            except Exception:
+                pass
         return [] if data.get("ok", True) else [f"vision: {p_}" for p_ in data.get("problems", [])][:3] or ["vision: rejected"]
     except Exception as exc:
         return [f"vision-unverified: {type(exc).__name__}"]
@@ -184,7 +207,7 @@ def image_issues(path: Path, seen_hashes: list[int], dup_threshold: int = 8) -> 
 
 
 def generate(cfg, prompt: str, out: Path, ref: Path | None = None, seen_hashes=None, log=print,
-             seed: int | None = None) -> dict:
+             seed: int | None = None, narration: str = "") -> dict:
     """Generate one image with fallback and retries. Returns metadata.
     v4.0: a fixed `seed` is used for the first try, so the main character keeps one face across scenes
     (same character sheet + same seed); retries use fresh seeds."""
@@ -209,7 +232,7 @@ def generate(cfg, prompt: str, out: Path, ref: Path | None = None, seen_hashes=N
                 Image.open(io.BytesIO(data)).convert("RGB").save(out, "PNG")
                 issues = image_issues(out, seen_hashes, int(cfg["images"].get("duplicate_threshold", 8)))
                 if not issues:
-                    issues = vision_issues(cfg, out, prompt)
+                    issues = vision_issues(cfg, out, prompt, narration)
                 if not issues or all(i.startswith("vision-unverified:") for i in issues):
                     return {"provider": name, "seed": try_seed, "issues": issues}
                 if attempt == 2:

@@ -107,3 +107,27 @@ def classify_429(body: str) -> tuple[str, float]:
 def summary() -> dict:
     with _lock:
         return _load()
+
+
+# v4.4: what one full video usually spends per model (after merging the image check and scene marking)
+PER_VIDEO = {"gemini-flash-latest": 3, "gemini-flash-lite-latest": 16, "gemini-3.8-flash-tts": 1}
+
+
+def budget(cfg: dict) -> dict:
+    """Calls used and left today per model, and how many full-quality videos that still allows."""
+    with _lock:
+        data = _load()
+    rows = []
+    videos = None
+    models = list(dict.fromkeys(list(PER_VIDEO) + list(data["count"])))
+    for m in models:
+        rpm, rpd = limits(cfg, m)
+        used = int(data["count"].get(m, 0))
+        left = 0 if m in data["exhausted"] else max(0, rpd - used)
+        rows.append({"model": m, "used": used, "daily_limit": rpd, "left": left,
+                     "out_for_today": m in data["exhausted"]})
+        if m in PER_VIDEO:
+            v = left // PER_VIDEO[m]
+            videos = v if videos is None else min(videos, v)
+    return {"day": data["day"], "rows": rows, "videos_left": videos or 0,
+            "resets": "midnight Pacific time (1:30 PM IST, 12:30 PM during US summer time)"}

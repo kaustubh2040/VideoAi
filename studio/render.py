@@ -532,10 +532,12 @@ def assemble(folder: Path, scenes: list[dict], hook: str, rc: dict, music: Path 
     parts.append(f"[1:a]aresample=48000,asplit={splits}" + "".join(f"[n{k}]" for k in range(splits)))
     parts[-1] = parts[-1].replace("[n0]", "[nv]", 1)
     k = 1
+    # v4.4: a short music tail, so the track does not "end" and the loop back to the start stays smooth
+    mfade = 0.6 if rc.get("loop_ending", True) else 1.8
     if music:
         cmd += ["-stream_loop", "-1", "-i", str(music.resolve())]
         parts.append(f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={rc.get('music_volume', 0.22)},"
-                     f"afade=t=in:d=0.6,afade=t=out:st={max(0, total - 1.8):.2f}:d=1.8[m];"
+                     f"afade=t=in:d=0.6,afade=t=out:st={max(0, total - mfade):.2f}:d={mfade}[m];"
                      f"[m][n{k}]sidechaincompress=threshold=0.03:ratio=10:attack=15:release=400[md]")
         mix.append("[md]")
         idx += 1
@@ -551,6 +553,23 @@ def assemble(folder: Path, scenes: list[dict], hook: str, rc: dict, music: Path 
     # v4.1: colour grade of the edit template, then weather/atmosphere overlays, then all text
     vchain, vlabel = [], "[0:v]"
     next_in = 2 + bool(music) + bool(fx_bed)
+    loop_sec = float(rc.get("loop_ending_seconds", 0.45))
+    if rc.get("loop_ending", True) and total > 6 and (folder / "picture.mp4").exists():
+        # v4.4 loop ending: the last instant dissolves into the video's own first frame, so a replay flows
+        # straight on (Shorts count every replay as a view). Before the grade, so both frames get the same look;
+        # the still outlasts the video so the very last frame is the first one.
+        try:
+            run(["ffmpeg", "-y", "-v", "error", "-ss", "0.04", "-i", "picture.mp4", "-frames:v", "1",
+                 "loop_first.png"], cwd=folder)
+            cmd += ["-loop", "1", "-t", f"{total + 1:.3f}", "-i", "loop_first.png"]
+            li, next_in = next_in, next_in + 1
+            st_ = max(0.0, total - loop_sec)
+            vchain.append(f"[{li}:v]scale={rc['width']}:{rc['height']},format=rgba,"
+                          f"fade=t=in:st={st_:.3f}:d={loop_sec - 0.05:.3f}:alpha=1[lp];"
+                          f"{vlabel}[lp]overlay=eof_action=pass:enable='gte(t,{st_:.3f})'[lpv]")
+            vlabel = "[lpv]"
+        except RuntimeError as exc:
+            print(f"  ! loop ending skipped: {str(exc)[-160:]}")
     screen = (effects or {}).get("screen") or []
     screen_step = ""
     if screen:  # v4.3: push-ins, camera shake, flashes, heartbeat and flashback on the picture itself
@@ -560,6 +579,7 @@ def assemble(folder: Path, scenes: list[dict], hook: str, rc: dict, music: Path 
             print(f"  ! screen effects dropped (formula not safe for the whole video): "
                   f"{', '.join(d.get('type', '?') for d in dropped)}")
         sf = asset_library.screen_filter(screen, int(rc["width"]), int(rc["height"]))
+        screen_in = vlabel
         screen_step = f"{vlabel}{sf}[sc]" if sf else ""
         if sf:
             vchain.append(f"{vlabel}{sf}[sc]")
@@ -591,6 +611,6 @@ def assemble(folder: Path, scenes: list[dict], hook: str, rc: dict, music: Path 
         # (one retry only, never a loop) so the video still comes out, and say why in the log.
         print(f"  ! final render failed with screen effects, retrying once without them: {str(exc)[-300:]}")
         i = cmd.index("-filter_complex") + 1
-        cmd[i] = cmd[i].replace(screen_step + ";", "", 1).replace("[sc]", "[0:v]")
+        cmd[i] = cmd[i].replace(screen_step + ";", "", 1).replace("[sc]", screen_in)
         run(cmd, cwd=folder)
     return folder / "final_video.mp4"

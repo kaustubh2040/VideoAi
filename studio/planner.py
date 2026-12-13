@@ -5,7 +5,7 @@ import json
 import random
 import re
 
-from . import llm, youtube_ready
+from . import llm, viral, youtube_ready
 from .config import DATA, ROOT
 
 HISTORY = DATA / "history.json"
@@ -39,7 +39,10 @@ def pick_topic(cfg, log=print) -> dict:
     used = [h.get("topic", "") for h in hist] + [h.get("title", "") for h in hist]
     formats = cfg["channel"].get("formats") or ["untold story"]
     recent_formats = [h.get("format") for h in hist[-len(formats) + 1:]] if len(formats) > 1 else []
-    fmt = random.choice([f for f in formats if f not in recent_formats] or formats)
+    # v4.4: two config names can share one story structure; never repeat the STRUCTURE of the last 2 videos
+    recent_shapes = {viral.canonical(f) for f in [h.get("format") for h in hist[-2:]] if f}
+    fresh = [f for f in formats if f not in recent_formats and viral.canonical(f) not in recent_shapes]
+    fmt = random.choice(fresh or [f for f in formats if f not in recent_formats] or formats)
 
     tc = cfg.get("trends", {})
     hist_today = [h for h in hist if str(h.get("date", "")).startswith(dt.date.today().strftime("%Y%m%d"))]
@@ -95,8 +98,8 @@ You write ORIGINAL narration that teaches something real, with a scroll-stopping
 (under 12 words) that states a SPECIFIC surprising claim with a name, number or stakes (e.g. 'एक मराठा
 एडमिरल से अंग्रेज़, पुर्तगाली और डच तीनों डरते थे'). BANNED openings: 'क्या आप जानते हैं', 'आज हम',
 'इस वीडियो में', 'दोस्तों', 'In this video', 'Did you know'. A fast story arc with one clear payoff, and a
-last line that is ONE complete, grammatical sentence: either loops back to the hook or asks a specific question
-for comments (e.g. 'आपके हिसाब से असली हीरो कौन था?'). Never end on a half sentence.
+last line that is ONE complete, grammatical sentence that loops back to the hook (v4.4: the comment question
+goes in pinned_comment, e.g. 'आपके हिसाब से असली हीरो कौन था?'). Never end on a half sentence.
 Short spoken sentences. No filler, no clickbait that the video does not deliver, no invented facts.
 Disputed or legendary details (famous dialogues, folk stories, exact numbers from ballads) must be framed as such
 in the narration itself ('कहा जाता है...', 'legend says...'), never stated as hard fact.
@@ -158,7 +161,9 @@ PLAN_SCHEMA = """{
  "takeaway": "the channel's own one-line insight (why it matters / what people get wrong), spoken word for word in a scene near the end",
  "retention": {"open_loop_scene": "scene number (1-3) where the viewer's question is opened",
                "rehook_scene": "scene number of the mid-video twist", "loop_ending": "true if the last line flows back into the first"},
- "hook": "first sentence",
+ "hook": "first sentence, under 10 words, the strongest of hook_options",
+ "hook_options": ["3 different hooks of different types; the first is the same as hook"],
+ "angle": "one sentence: what this video shows that others on the topic do not",
  "hook_overlay": "3-6 word on-screen text for the first 3 seconds, in the script language, a bold specific claim, grammatical",
  "description": "2-3 sentence YouTube description in the script language",
  "tags": ["8-12 search tags"],
@@ -225,13 +230,22 @@ who wanted what, what stood in the way, what happened and what changed. Plain te
         if not isinstance(text, str):
             text = json.dumps(text, ensure_ascii=False)
         res = {"notes": text, "sources": sources, "grounded": bool(sources), "provider": label}
-        if sources:
-            cache.parent.mkdir(parents=True, exist_ok=True)
-            cache.write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
-        return res
     except Exception as e:
-        log(f"  ! research step skipped: {e}")
-        return {"notes": "", "sources": [], "grounded": False}
+        log(f"  ! web research unavailable: {str(e)[:160]}")
+        res = {"notes": "", "sources": [], "grounded": False}
+    if not res["grounded"] and cfg.get("quality", {}).get("wikipedia_fallback", True):
+        # v4.4: Gemini search busy or out of quota -> Wikipedia articles become the research notes
+        from . import evidence
+        ev = evidence.gather([topic["topic"]] + ([topic["angle"]] if topic.get("angle") else []),
+                             langs=("en", evidence.LANG_CODES.get(cfg["channel"].get("language", "").lower(), "en")))
+        if ev.get("sources"):
+            log(f"  research from {len(ev['sources'])} Wikipedia article(s) (web search unavailable)")
+            res = {"notes": (res.get("notes") or "") + "\n\n" + ev["text"][:9000], "sources": ev["sources"],
+                   "grounded": True, "provider": "wikipedia"}
+    if res["grounded"]:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
+    return res
 
 
 def plan(cfg, topic: dict, notes: dict, log=print, avoid: str = "") -> dict:
@@ -241,6 +255,7 @@ def plan(cfg, topic: dict, notes: dict, log=print, avoid: str = "") -> dict:
     user = f"""Write a YouTube Short.
 Topic: {topic['topic']}
 Story format: {topic['format']} {('- ' + topic['angle']) if topic.get('angle') else ''}
+{viral.prompt_block(topic['format']) if cfg.get('viral', {}).get('enabled', True) else ''}
 Script language: {ch['language']} (natural spoken {ch['language']}, as a popular creator would say it)
 Audience: {ch.get('audience', '')}
 Length: {words} words total across exactly {n} scenes (about {cfg['quality'].get('target_seconds', 40)} seconds spoken). Shorter is better than longer: every extra second costs retention.
@@ -269,7 +284,8 @@ Plan to review:
 
 Return JSON: {{"score": 0-10 overall, "hook": 0-10, "clarity": 0-10, "originality": 0-10,
 "visual_variety": 0-10, "retention": 0-10, "value": 0-10, "accuracy_risk": "low|medium|high",
-"ad_safety": "full|limited|none", "problems": ["..."],
+"ad_safety": "full|limited|none", "best_hook": "copy the strongest of hook_options exactly",
+"problems": ["..."],
 "fixes": ["concrete rewrite instructions"]}}"""
     res, _, _ = llm.generate(cfg, CRITIC_SYS, user, log=log, role="check")
     for k in ("problems", "fixes"):
@@ -402,7 +418,7 @@ A daily habit, clock time, amount or currency that no source states is unsupport
 title from another period or region. A folk-tale figure stated as plain history is disputed."""
 
 
-def fact_check(cfg, data: dict, log=print) -> dict:
+def fact_check(cfg, data: dict, log=print, topic_text: str = "") -> dict:
     # v2.6: check every spoken line and on-screen text, not only the claims the writer chose to list
     claims = [s.get("narration", "") for s in data.get("scenes", [])]
     claims += [s["info_card"] for s in data.get("scenes", []) if s.get("info_card")]
@@ -414,19 +430,33 @@ Claims: {json.dumps(claims, ensure_ascii=False)}
 Return JSON only: {{"verdicts": [{{"claim": "...", "status": "supported|disputed|unsupported",
 "framed_as_legend_in_narration": true, "fix": "how to correct or frame it"}}]}}"""
     try:
+        # v4.4: Flash-Lite first (500 searches a day); Flash is kept for writing
         res, sources, label = llm.generate(cfg, FACT_SYS, user, want_json=True,
-                                           search=cfg["llm"].get("gemini_search_grounding", True), log=log)
+                                           search=cfg["llm"].get("gemini_search_grounding", True), log=log,
+                                           role="check")
         res["sources"] = sources
         res["provider"] = label
-        if not sources or not str(label).startswith("gemini"):
-            # a model without web search just "agrees" with itself; that is not a fact check
-            log("  ! fact-check had no web search (Gemini quota?): marked as NOT verified")
-            res["skipped"] = True
-            res["ungrounded"] = True
-        return res
+        if sources and str(label).startswith("gemini"):
+            return res
+        failure = None
     except Exception as e:
-        log(f"  ! fact-check skipped: {str(e)[:160]}")
+        res, failure = {"verdicts": [], "sources": []}, e
+    # v4.4: Gemini search busy or out of quota -> a real check against Wikipedia (free, no daily limit)
+    if cfg.get("quality", {}).get("wikipedia_fallback", True):
+        from . import evidence
+        topic_text = topic_text or (data.get("_topic") or {}).get("topic", "") or data.get("title_en", "")
+        wiki = evidence.wiki_fact_check(cfg, data, claims, topic_text, log)
+        if wiki:
+            return wiki
+    if failure is not None:
+        log(f"  ! fact-check skipped: {str(failure)[:160]}")
         return {"verdicts": [], "sources": [], "skipped": True}
+    # a model without web search just "agrees" with itself; that is not a fact check. Its flags still
+    # count (removing a doubtful detail is always safe), but the script is marked NOT verified.
+    log("  ! fact-check had no web search (Gemini quota?): marked as NOT verified")
+    res["skipped"] = True
+    res["ungrounded"] = True
+    return res
 
 
 def fact_problems(fc: dict) -> list[str]:
@@ -479,6 +509,11 @@ def validate(data: dict, n_expected: int, patterns: dict | None = None, notes: s
     issues += youtube_ready.evidence_problems(data, notes)
     issues += youtube_ready.folklore_problems(data)
     issues += youtube_ready.clarity_problems(data)  # v4.3: a story, not a fact sheet
+    issues += viral.problems(data)  # v4.4: hook, open loops, loop ending, angle
+    if patterns:
+        rep = viral.angle_repeats(data.get("angle", ""), patterns.get("angles", []))
+        if rep:
+            issues.append(f"ORIGINALITY: the angle repeats a recent video ('{rep[:80]}'); find a different angle")
     return issues
 
 
@@ -535,6 +570,18 @@ Return JSON: {{"lines": ["..."]}}"""
     return out
 
 
+def plan_rank(score: float, hard: list, review: dict) -> float:
+    """One number to compare script versions: the critic's score, minus hard structure problems and risks."""
+    r = float(score or 0) - 1.5 * len(hard or [])
+    if str(review.get("accuracy_risk", "")).lower() == "high":
+        r -= 3
+    elif str(review.get("accuracy_risk", "")).lower() == "medium":
+        r -= 1
+    if review.get("ad_safety", "full") != "full":
+        r -= 3
+    return r
+
+
 def build_plan(cfg, topic: dict, log=print) -> dict:
     qc = cfg["quality"]
     log(f"• Researching: {topic['topic']} ({topic['format']})")
@@ -545,6 +592,7 @@ def build_plan(cfg, topic: dict, log=print) -> dict:
     n = int(cfg["images"].get("scenes", 8))
     cap = int(word_budget(cfg).split("-")[1]) + 8
     review = {}
+    best = None  # v4.4: a revision can make a script worse; keep the best version, not the last one
     for i in range(int(qc.get("max_revisions", 2)) + 1):
         data["_word_cap"] = cap
         problems = validate(data, n, patterns, notes.get("notes", "") if notes.get("grounded") else "")
@@ -561,6 +609,11 @@ def build_plan(cfg, topic: dict, log=print) -> dict:
         if clarity < 7:  # v4.3: hard to follow by ear is worth one rewrite
             problems.append(f"STORY: the editor rates clarity {clarity:g}/10; tell it as one simple story")
             hard = [p for p in problems if not youtube_ready.is_soft(p)]
+        if viral.apply_best_hook(data, review):
+            log(f"  hook: using the critic's pick '{data['hook'][:60]}'")
+        rank = plan_rank(score, hard, review)
+        if best is None or rank > best[0]:
+            best = (rank, data, review, i)
         if not hard and score >= float(qc.get("min_plan_score", 7.5)) and review.get("accuracy_risk") != "high" \
                 and ads == "full":
             break
@@ -568,16 +621,21 @@ def build_plan(cfg, topic: dict, log=print) -> dict:
             log("• Revising plan")
             review["problems"] = list(review.get("problems", [])) + problems
             data = revise(cfg, data, review, log)
+    if best is not None and best[1] is not data:  # every version was rated in the loop above
+        log(f"  keeping version {best[3] + 1} of the script (rated higher than the last revision)")
+        data, review = best[1], best[2]
+    data.setdefault("_repairs", [])
     if word_count(data) > cap:
         data = tighten(cfg, data, cap - 6, log)
     if cfg["quality"].get("fact_check", True):
         log("• Fact-checking claims")
         rounds = int(cfg["quality"].get("fact_check_rounds", 3))
         for attempt in range(rounds):
-            fc = fact_check(cfg, data, log)
+            fc = fact_check(cfg, data, log, topic_text=topic["topic"])
             probs = fact_problems(fc)
             log(f"  {len(fc.get('verdicts', []))} claims checked, {len(probs)} need fixing")
-            if not probs or fc.get("skipped") or attempt == rounds - 1:
+            # v4.4: flagged claims are fixed even when the check was not grounded (never ship a known doubt)
+            if not probs or (fc.get("skipped") and not fc.get("ungrounded")) or attempt == rounds - 1:
                 break  # the stored result is always a check of the FINAL script
             data = revise(cfg, data, {"problems": probs, "fixes": ["Correct or remove each FACT problem, or frame it "
                                                                    "as legend in the narration itself. If unsure, "

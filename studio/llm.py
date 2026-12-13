@@ -45,6 +45,24 @@ def _parse_json(text: str):
             return json.loads(re.sub(r",\s*([}\]])", r"\1", m.group(0)))
 
 
+def fix_shape(parsed):
+    """v4.4: models sometimes wrap the answer in a list. Repair it locally instead of spending another call
+    (or falling to a weaker model): a list of scenes becomes {"scenes": [...]}, a one-item or mixed list keeps
+    its largest object."""
+    if not isinstance(parsed, list):
+        return parsed
+    dicts = [x for x in parsed if isinstance(x, dict)]
+    if not dicts:
+        return parsed
+    if len(dicts) == 1:
+        return dicts[0]
+    if all("narration" in d for d in dicts):
+        return {"scenes": dicts}
+    if all("claim" in d and "status" in d for d in dicts):
+        return {"verdicts": dicts}
+    return max(dicts, key=lambda d: len(json.dumps(d, ensure_ascii=False)))
+
+
 def _post(url, headers, body, model_key, cfg, retries=2):
     """POST with quota pacing. Daily-limit 429s fail fast; per-minute 429s wait the suggested delay once."""
     for attempt in range(retries):
@@ -272,8 +290,7 @@ def generate(cfg, system: str, user: str, want_json=True, search=False, log=prin
                 if not want_json:
                     return text, sources, label
                 parsed = _parse_json(text)
-                if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
-                    parsed = parsed[0]
+                parsed = fix_shape(parsed)
                 if not isinstance(parsed, dict):
                     raise LLMError(f"expected a JSON object, got {type(parsed).__name__}")
                 return parsed, sources, label

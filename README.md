@@ -1,7 +1,12 @@
-# Local Shorts Studio v4.3.1
+# Local Shorts Studio v4.4
 
 Makes finished, upload-ready YouTube Shorts (Hindi history / mysteries by default) on your own Windows PC,
 using free AI services: research, fact-checked script, images, narration, motion, captions, music and QA.
+
+**New in v4.4** ([release notes](docs/RELEASE_v4.4.md)): six viral story structures that rotate, three hooks per
+script with the best one kept, an ending that loops back to the first frame, a self-repair doctor that fixes failed
+checks once each (audio, pictures, a safe re-render) and never loops, fact checks from Wikipedia when Gemini search
+is busy, a "Free AI budget today" panel, and a ready-made channel About text for monetization review.
 
 **New in v4.3** ([release notes](docs/RELEASE_v4.3.md)): story-first scripts again (at most 3 numbers),
 20 reusable animated effects that appear on their spoken words (counter, calendar, scroll, seal, crown,

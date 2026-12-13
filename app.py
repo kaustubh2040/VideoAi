@@ -11,12 +11,29 @@ from studio.config import OUTPUT, ROOT, load_config
 
 st.set_page_config(page_title="Local Shorts Studio", page_icon="🎬", layout="wide")
 st.title("🎬 Local Shorts Studio")
-st.caption("Shorts v4.3.1 · story-first scripts · 20 word-triggered effects · live editing with more cuts and push-ins · edit score · graphics kept off faces · topic edit styles · transitions with sound · maps, clocks & weather effects · evidence-checked facts · one real photo per video · one-click YouTube upload · YouTube-ready checks · timed explainer graphics")
+st.caption("Shorts v4.4 · viral story formats with loop endings · self-repair doctor · Wikipedia fact checks · daily AI budget · story-first scripts · 20 word-triggered effects · live editing with more cuts and push-ins · edit score · graphics kept off faces · topic edit styles · transitions with sound · maps, clocks & weather effects · evidence-checked facts · one real photo per video · one-click YouTube upload · YouTube-ready checks · timed explainer graphics")
 
 cfg = load_config()
 tab_make, tab_visual, tab_living, tab_queue, tab_youtube, tab_polish, tab_setup = st.tabs([
     "1 · Prepare story & images", "2 · Visual Director", "3 · Living scenes / Render",
     "4 · Review & upload", "5 · YouTube channel", "Cinematic polish", "Setup check"])
+
+def show_repairs(meta: dict):
+    """v4.4: what the doctor found, why it happened and what it did."""
+    rep = meta.get("repair_report") or {}
+    rows = rep.get("repairs") or []
+    left = [x for x in rep.get("left") or []]
+    if not rows and not left:
+        return
+    with st.expander(f"Self-repair: {len(rows)} fix(es), {len(left)} item(s) left for you", expanded=bool(left)):
+        for r in rows:
+            st.write(f"🔧 **{r['problem']}** ({r.get('detail', '')}): {r['why']}. "
+                     f"Fix: {r['fix']}. Result: **{r.get('outcome', '')}**")
+        for r in left:
+            st.write(("❌ " if r.get("blocking") else "⚠️ ") + f"**{r['problem']}** ({r.get('detail', '')}): {r['why']}.")
+        if rep.get("ai_calls"):
+            st.caption(f"Extra AI calls used by repairs: {rep['ai_calls']}")
+
 
 with tab_make:
     ch = cfg["channel"]
@@ -77,6 +94,7 @@ with tab_make:
             st.subheader(done.get("title", ""))
             for c in done.get("qa", {}).get("checks", []):
                 st.write(("✅ " if c["ok"] else ("❌ " if c["blocking"] else "⚠️ ")) + f"**{c['check']}**: {c['detail']}")
+            show_repairs(done)
             a = done.get("auto", {})
             st.caption(f"AI-marked scenes: {a.get('ai_vision_scenes', 0)} · living-motion scenes: "
                        f"{a.get('ai_motion_scenes', 0) + a.get('local_motion_scenes', 0)} · explainer overlays: "
@@ -166,6 +184,7 @@ with tab_queue:
                 st.text_area("Description", it.get("description", ""), height=180, key=f"d_{it['id']}", disabled=True)
                 for c in it.get("qa", {}).get("checks", []):
                     st.write(("✅ " if c["ok"] else ("❌ " if c["blocking"] else "⚠️ ")) + f"**{c['check']}**: {c['detail']}")
+                show_repairs(it)
                 plan_file = folder / "plan.json"
                 if plan_file.exists():
                     plan = json.loads(plan_file.read_text(encoding="utf-8"))
@@ -239,6 +258,14 @@ with tab_polish:
     render_cinematic_tab(cfg)
 
 with tab_setup:
+    from studio import quota as _quota
+    _b = _quota.budget(cfg)
+    st.subheader("Free AI budget today")
+    st.caption(f"About {_b['videos_left']} more full-quality video(s) fit in today's free Gemini limits. "
+               f"Limits reset at {_b['resets']}. When Gemini is used up, Groq, Cloudflare and Wikipedia take over.")
+    st.dataframe([{"Model": r["model"], "Used": r["used"], "Daily limit": r["daily_limit"],
+                   "Left": r["left"], "Out for today": "yes" if r["out_for_today"] else ""} for r in _b["rows"]],
+                 hide_index=True, width="stretch")
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         pipeline.check(cfg)

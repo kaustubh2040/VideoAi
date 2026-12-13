@@ -12,13 +12,15 @@ voice_pitch = "-2Hz"                   # slightly deeper = documentary narrator
 vary_delivery = true                   # calm / tense / dramatic / reveal pacing per scene
 visual_style = "photorealistic cinematic historical film still, dramatic natural lighting, 35mm lens, rich detail, period-accurate costumes"
 # Story formats are rotated so videos do not all follow one template.
+# v4.4: each name maps to one of six viral structures (mystery reveal, myth-buster, mid-action story,
+# you are there, number shock, versus); no structure repeats within two videos.
 formats = [
-  "untold story with a twist ending",
+  "mystery reveal: untold story with a twist ending",
   "myth vs fact",
-  "one decision that changed history",
-  "3 surprising facts",
-  "a day in the life",
-  "what really happened at",
+  "mid-action story: one decision that changed history",
+  "number shock: one huge number explained",
+  "you are there: a day in the life",
+  "versus: two rivals, one stake",
   "the person history forgot",
 ]
 
@@ -77,12 +79,13 @@ caption_font = "Nirmala UI"            # Windows font with Devanagari; on Linux 
 caption_size = 88
 caption_highlight = "&H0000E5FF"       # ASS colour (BGR): yellow
 music_dir = "assets/music"             # licensed tracks; subfolders epic/ mystery/ emotional/ tense/ inspiring/ calm/ are matched to the story mood
-music_volume = 0.22
+music_volume = 0.18                    # v4.4: music at 15-20% under the voice
+loop_ending = true                     # v4.4: last 0.45 s dissolves into the first frame so replays flow
 target_lufs = -14
 synth_music = true
 
 [quality]
-min_seconds = 25
+min_seconds = 20                       # v4.4: 20-25 s Shorts keep the most viewers to the end
 max_seconds = 50
 max_speech_speedup = 1.16    # preserve voice; if faster needed, fail QA instead of distorting audio
 min_plan_score = 8.0                   # script score: self-critique out of 10 before images are spent
@@ -90,8 +93,9 @@ min_edit_score = 7.0                   # v4.3 edit score: shot pace, camera move
 max_revisions = 2
 max_attempts_per_video = 2
 fact_check = true                      # second search-grounded pass that verifies every claim
-target_seconds = 40
+target_seconds = 36                    # v4.4: 30-40 s is where Shorts keep viewers to the end
 fact_check_rounds = 3
+wikipedia_fallback = true              # v4.4: Gemini search busy or used up -> research and fact check from Wikipedia (free)
 
 [audio]
 master_voice = true                    # EQ, de-esser and compression for a broadcast narration sound
@@ -170,6 +174,7 @@ max_zoom = 1.9                # tighter crops would look soft from an 896x1600 s
 # v3.8: free Gemini Flash-Lite vision marks subject, faces, text-safe zone and moving parts (1 call/image)
 [intel]
 ai_vision = true
+merge_vision = true                    # v4.4: the image check also marks the scene (1 vision call per image, not 2)
 
 # v3.8: animated, transparent explanations timed to the narration (dates, numbers, places, names, quotes)
 [explainer]
@@ -178,6 +183,18 @@ max_beats = 8
 ai_director = true            # 1 free call per video when the plan has no "explain" fields; rules otherwise
 
 # v3.8: the AUTO button / `python -m studio.pipeline auto`
+[viral]
+# v4.4: six story structures with their own beats, three hooks (the critic picks one), open loops,
+# a last line that echoes the hook, and one distinct angle per video checked against the last 20.
+enabled = true
+
+[doctor]
+# v4.4 self-repair: each failed check gets one known cause and one fix that reruns only the cheapest
+# stage (audio re-master, one picture, a no-AI re-render). Never loops; a worse result is undone.
+enabled = true
+max_repairs = 3        # fixes per video
+max_ai_calls = 6       # extra AI calls the fixes may spend per video
+
 [auto]
 ai_motion_masks = true        # living motion on AI-marked fire/water/clouds/smoke/flags/lamps/leaves
 local_motion_masks = true     # plus the local sky/water detector

@@ -23,6 +23,12 @@ for personal use if the button is available). Full guide: `docs/YOUTUBE_SETUP.md
 
 
 def render_youtube_tab(cfg: dict) -> None:
+    with st.expander("Monetization: channel About text (v4.4)"):
+        from . import viral
+        st.caption("YouTube reviews the whole channel for monetization. A clear About section that says how videos "
+                   "are researched and that pictures are AI reconstructions helps. Paste this in YouTube Studio > "
+                   "Customization > Basic info, and edit it to your own words.")
+        st.code(viral.ABOUT_TEXT, language=None)
     st.subheader("Connect your YouTube channel")
     stt = youtube.status()
     yc = youtube.settings(cfg)

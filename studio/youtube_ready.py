@@ -160,6 +160,9 @@ def channel_patterns(history: list[dict], n: int = 15) -> dict:
         "title_shapes": [s for s in (_title_shape(h.get("title", "")) for h in recent) if s],
         "first_shots": [str(h.get("first_shot") or "") for h in recent],
         "moods": [str(h.get("music_mood") or "") for h in recent],
+        # v4.4: the channel-level variety YouTube reviewers look at
+        "angles": [str(h.get("angle")) for h in (history or [])[-20:] if isinstance(h, dict) and h.get("angle")],
+        "formats": [str(h.get("format") or "") for h in recent],
     }
 
 
@@ -198,6 +201,9 @@ def avoid_block(patterns: dict) -> str:
     moods = [m for m in patterns.get("moods", [])[-5:] if m]
     if moods:
         lines.append("- music moods: " + ", ".join(moods))
+    angles = [a for a in patterns.get("angles", [])[-8:] if a]
+    if angles:
+        lines.append("- angles already used (find a new one): " + " / ".join(angles))
     return "\n".join(lines)
 
 

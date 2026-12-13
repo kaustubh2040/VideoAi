@@ -201,13 +201,14 @@ def generate_visuals(cfg, folder: Path, plan: dict, scenes_p: list[dict], *, for
             # A cached render is NOT proof it passed visual screening.
             issues = images.image_issues(out, [], int(cfg["images"].get("duplicate_threshold", 8)))
             if not issues:
-                issues = images.vision_issues(cfg, out, prompt)
+                issues = images.vision_issues(cfg, out, prompt, s.get("narration", ""))
             return {"scene": i, "kind": "image", "prompt": prompt, "provider": "cached", "issues": issues}
         ref = char_ref if s.get("has_main_character") else None
         with lock:
             hashes = list(seen)
         meta = images.generate(cfg, prompt, out, ref=ref, seen_hashes=hashes, log=log,
-                               seed=character_seed(plan) if s.get("has_main_character") else None)
+                               seed=character_seed(plan) if s.get("has_main_character") else None,
+                               narration=s.get("narration", ""))
         with lock:
             seen.extend(h for h in hashes if h not in seen)
         log(f"  scene {i}: image via {meta['provider']}")
@@ -410,26 +411,39 @@ def auto_make(cfg, progress=None, folder: Path | None = None) -> dict:
         marks = _auto_masks(cfg, folder, plan, use_ai=not mock)
         strict = {**cfg, "motion": {**cfg.get("motion", {}), "auto_strict": True}}
         step(58, "Narrating, cutting shots, adding explanations, captions and sound")
-        result = finalize_prepared(strict, vid)
-        repaired = False
-        if _duration_failed(result) and cfg.get("auto", {}).get("auto_fix_length", True):
-            dur = float(result["qa"].get("duration", 0))
-            max_s = float(cfg["quality"].get("max_seconds", 50))
-            if dur > max_s:
-                words = planner.word_count(plan)
-                target = int(words * (max_s - 3.5) / dur)
-                step(80, f"Video is {dur:.0f}s; tightening the script to ~{target} words and re-voicing")
-                new_plan = planner.tighten(cfg, plan, target, log)
-                if new_plan is not plan:
-                    if cfg["quality"].get("fact_check", True) and not mock:
-                        new_plan["_fact_check"] = planner.fact_check(cfg, new_plan, log)
-                    (folder / "plan.json").write_text(json.dumps(new_plan, ensure_ascii=False, indent=2),
-                                                      encoding="utf-8")
-                    plan = new_plan
-                    pending = {**result, "status": "awaiting_motion_review"}
-                    save_meta(folder, pending)
-                    result = finalize_prepared(strict, vid)
-                    repaired = True
+        from . import doctor
+        try:
+            result = finalize_prepared(strict, vid)
+        except RuntimeError as exc:
+            # v4.4 doctor: an FFmpeg error from an effect layer gets ONE no-AI re-render without effect layers
+            result = doctor.render_failed(strict, vid, exc, log)
+            if result is None:
+                raise
+        state = {"repaired": False}
+
+        def fix_length(c, v, res):
+            dur = float(res["qa"].get("duration", 0))
+            max_s = float(c["quality"].get("max_seconds", 50))
+            if dur <= max_s or not c.get("auto", {}).get("auto_fix_length", True):
+                return None
+            cur = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
+            words = planner.word_count(cur)
+            target = int(words * (max_s - 3.5) / dur)
+            step(80, f"Video is {dur:.0f}s; tightening the script to ~{target} words and re-voicing")
+            new_plan = planner.tighten(c, cur, target, log)
+            if new_plan is cur:
+                return None
+            if c["quality"].get("fact_check", True) and not mock:
+                new_plan["_fact_check"] = planner.fact_check(c, new_plan, log)
+            (folder / "plan.json").write_text(json.dumps(new_plan, ensure_ascii=False, indent=2), encoding="utf-8")
+            save_meta(folder, {**res, "status": "awaiting_motion_review"})
+            state["repaired"] = True
+            return finalize_prepared(strict, vid)
+
+        step(84, "Checking the video and repairing anything that failed")
+        result = doctor.treat(strict, vid, result, plan_fixer=fix_length, log=log)
+        plan = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
+        repaired = state["repaired"]
         step(95, "Packaging title, description, tags and thumbnail for upload")
         try:
             export_upload_package(cfg, folder, plan, result)
@@ -710,7 +724,7 @@ def _finish(cfg, folder, plan, topic, scenes, scene_meta, credits, audio, t_star
                     # v3.9: what the next video must not repeat
                     "hook": plan.get("hook") or (scenes_p[0].get("narration", "") if scenes_p else ""),
                     "first_shot": scenes_p[0].get("shot", "") if scenes_p else "",
-                    "music_mood": plan.get("music_mood", "")})
+                    "music_mood": plan.get("music_mood", ""), "angle": plan.get("angle", "")})
     log(f"  built in {meta['build_seconds']}s")
     return meta
 
