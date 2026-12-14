@@ -24,7 +24,7 @@ min_score = 7.5
 # edge-tts neural voices (free, unlimited). Every character gets a voice from these presets.
 narrator = { voice = "hi-IN-SwaraNeural", rate = "-6%", pitch = "+0Hz" }
 child = { voice = "hi-IN-SwaraNeural", rate = "+4%", pitch = "+40Hz" }
-small_animal = { voice = "hi-IN-SwaraNeural", rate = "+8%", pitch = "+70Hz" }
+small_animal = { voice = "hi-IN-SwaraNeural", rate = "+8%", pitch = "+48Hz" }  # above about +50Hz the voice turns buzzy
 big_animal = { voice = "hi-IN-MadhurNeural", rate = "-10%", pitch = "-25Hz" }
 elder = { voice = "hi-IN-MadhurNeural", rate = "-12%", pitch = "-8Hz" }
 hero = { voice = "hi-IN-MadhurNeural", rate = "+2%", pitch = "+15Hz" }

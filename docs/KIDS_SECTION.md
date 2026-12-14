@@ -86,6 +86,36 @@ or to match a scene's mood.
 - **Pace by age**: speech and story length follow the age band (slower for 3-5, a little quicker for 7-12).
 - **Cleaner cutouts**: a grass patch or green shadow an AI painter adds under the feet is removed.
 
+## New in v4.7: stories that hang together, and fixes from the pond video review
+
+The pond (golden swan) video of 13 December moved well but scored about 5.5/10 as a story: the lesson was
+patience, yet the hero never waited; the feathers shone "again" without ever dimming; the quiz answer showed
+before the pause; the hero was a practice drawing with no arms; and the place looked like a theatre stage.
+
+- **Story spine** (`writer.py`): the writer first plans what the hero wants, what stops them, the choice they
+  make, what changes and the lesson, then writes the scenes from it. Scenes are joined by "so" and "but"
+  (इसलिए, तो, लेकिन, पर, तभी), never "and then". The hook shows the stake.
+- **Story checks without AI**: at least two linked scenes; the lesson's virtue must appear in the hero's own
+  twist or solve line (patience means waiting, sharing means giving); "फिर से/दोबारा" only after something was
+  lost; a guess question must not contain its own answer; the goodbye ends on its question. The AI critic also
+  scores logic and whether the lesson is shown, lists the questions a child would ask, and a story that does
+  not hang together cannot score high however cute it is.
+- **Answers never early**: the words before the thinking pause and the words after it are captioned apart.
+- **Real pictures only in real videos**: characters and places drawn in a practice run are marked and drawn
+  properly in the next real run, and the writer never builds a story around them.
+- **No stage backgrounds**: places are asked for edge to edge with no stage, floor slab, border or frame, and a
+  picture that still ends in a flat grey band is drawn again. Stories use 2 or 3 places.
+- **Nobody covers anybody**: two wide characters shrink together until they no longer overlap, and stray
+  pixels under the feet are trimmed so characters stand on their shadows.
+- **Voices**: pitch shifts are kept between -30 Hz and +50 Hz (beyond that edge-tts voices buzz), and two
+  characters on the same voice get their own small pitch and speed shift. The narrator is unchanged.
+- **Judge**: adds "story hangs together", "the problem starts early" (within about 8 seconds) and, for ages 3-5,
+  "calm pace for little ones" (fast cutting tires young children).
+- **Timing**: `meta.json` now lists minutes per stage (story, pictures, voices, animation, captions and final
+  video, checks), and the log prints each one, so a slow PC shows which step to speed up. A full practice video
+  (no AI or picture calls) took 1.2 minutes on a 4-core cloud computer.
+- Bigger title and answer-option text for phones.
+
 ## Will kids Shorts make money?
 
 Yes, but less, and from February 2027 YouTube's Shorts rules change for everyone:

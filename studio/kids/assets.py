@@ -649,7 +649,7 @@ def _quiz(B, a, b, x, y, R, prompt="", options=(), right=-1, reveal_at=None):
         oy = y + 85 * z
         col = (SKY, PINK)[k]
         B.shape(63, a + .2, b, ox, oy, rrect(390 * z, 96 * z, 48 * z), col, bord=5 * z, bcol=INK, extra=pop(260))
-        B.text(64, a + .2, b, ox, oy, f"{'AB'[k]}. {opt}", 46 * z, INK, outline=0, extra=pop(260), width=350 * z, lines=1)
+        B.text(64, a + .2, b, ox, oy, f"{'AB'[k]}. {opt}", 52 * z, INK, outline=0, extra=pop(260), width=350 * z, lines=1)
         if reveal_at is not None and k == right:
             B.shape(65, reveal_at, b, ox, oy, rrect(400 * z, 106 * z, 53 * z), GREEN, alpha="&HFF&", bord=9 * z,
                     bcol=GREEN, extra=pulse(b - reveal_at, 96, 106, .4), fad=(0, 100))
@@ -925,13 +925,13 @@ def _speed(B, a, b, x, y, R):
 @asset("title_ribbon", "frame", "card", "whoosh", (), "Story title ribbon")
 def _ribbon(B, a, b, x, y, R, text_=""):
     z = B.z
-    w = min(980 * z, max(560 * z, text_width(safe_text(text_, 200), 58 * z) + 90 * z))
+    w = min(1000 * z, max(560 * z, text_width(safe_text(text_, 200), 64 * z) + 90 * z))  # v4.7: bigger for phones
     for side in (-1, 1):
         B.shape(70, a, b, x + side * (w / 2 + 10 * z), y + 22 * z,
                 poly([(0, -44 * z), (side * 80 * z, -44 * z), (side * 50 * z, 0), (side * 80 * z, 44 * z), (0, 44 * z)]),
                 C("#C2185B"), extra=pop(300))
-    B.shape(71, a, b, x, y, rrect(w, 110 * z, 20 * z), PINK, bord=6 * z, bcol=C("#C2185B"), extra=pop(300, 106))
-    B.text(72, a, b, x, y, text_, 58 * z, WHITE, outline=5 * z, ocol=C("#C2185B"), extra=pop(320, 106), width=w - 50 * z,
+    B.shape(71, a, b, x, y, rrect(w, 120 * z, 20 * z), PINK, bord=6 * z, bcol=C("#C2185B"), extra=pop(300, 106))
+    B.text(72, a, b, x, y, text_, 64 * z, WHITE, outline=5 * z, ocol=C("#C2185B"), extra=pop(320, 106), width=w - 50 * z,
            lines=1)
 
 

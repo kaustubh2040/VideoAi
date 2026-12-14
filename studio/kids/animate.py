@@ -68,7 +68,24 @@ def layout(scene: dict, sprites: dict, W: int, H: int) -> dict:
         s = min(want_h / sh, max_w / sw)
         x = (X3 if n >= 3 else X).get(o["pos"], .5) * W if n > 1 else W * .5
         out[o["id"]] = (x, FLOOR * H, sw * s, sh * s, s)
-    return out
+    return _no_overlap(out, W)
+
+
+def _no_overlap(out: dict, W: int, gap: float = .02) -> dict:
+    """v4.7: two wide characters side by side covered each other in the pond video. Characters that would
+    overlap are shrunk together (same factor for everyone, so sizes stay true to each other)."""
+    if len(out) < 2:
+        return out
+    row = sorted(out.items(), key=lambda kv: kv[1][0])
+    f = 1.0
+    for (_, a), (_, b) in zip(row, row[1:]):
+        room = (b[0] - a[0]) - gap * W
+        need = (a[2] + b[2]) * .5 * .9  # sprites have a little air around them, so 10% touching is fine
+        if need > 0 and room < need:
+            f = min(f, max(.55, room / need))
+    if f >= 1.0:
+        return out
+    return {k: (x, y, w * f, h * f, s * f) for k, (x, y, w, h, s) in out.items()}
 
 
 CAM_Y = 0.52      # the camera's resting height as a share of the frame height

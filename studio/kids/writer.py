@@ -41,6 +41,74 @@ AGE = {
 BAND_PACE = {"3-5": 0.84, "4-8": 1.0, "7-12": 1.1}  # toddlers hear slower speech, older kids a bit faster
 
 
+SPINE = ["want", "obstacle", "choice", "result", "lesson"]
+# small Hindi words that join scenes by cause ("so") or by contrast ("but")
+LINKS = ["इसलिए", "तो", "लेकिन", "पर", "क्योंकि", "तभी", "जब", "फिर भी", "मगर", "ताकि", "वरना", "अगर"]
+AGAIN = ["फिर से", "दोबारा"]
+LOSS = ["खो", "गुम", "टूट", "फीक", "बुझ", "गंद", "भूल", "छिन", "नहीं रह", "उदास", "गिर", "बिगड़", "ख़राब", "खराब",
+        "रो", "सूख", "मुरझा", "छूट", "बंद", "दर्द", "चला गया", "चली गई", "उड़ गय", "भाग गय", "नहीं मिल"]
+# when the lesson names a virtue, the hero's twist or solve line must show it (words that are evidence of it)
+VIRTUES = {
+    ("सब्र", "धैर्य", "धीरज", "इंतज़ार", "इंतजार"): ("इंतज़ार", "इंतजार", "रुक", "धीरे", "धैर्य", "सब्र", "धीरज", "ठहर", "बैठ"),
+    ("मिलकर", "साथ", "दोस्त", "टीम", "मदद"): ("मिल", "साथ", "मदद", "दोस्त", "सब", "दोनों", "हाथ"),
+    ("वादा", "वादे", "निभा"): ("वादा", "वादे", "निभा", "सच", "बुलाया", "पकाई"),
+    ("सच बोल", "सच बता", "ईमानदार", "झूठ"): ("सच", "बताया", "बताती", "बताता", "माफ़", "माफ", "मान"),
+    ("बाँट", "बांट", "शेयर"): ("बाँट", "बांट", "दिया", "दी", "दिए", "आधा", "साथ"),
+    ("सोच", "समझ", "दिमाग", "हार मत"): ("सोच", "तरकीब", "आइडिया", "उपाय", "समझ", "डाल", "कोशिश"),
+    ("साफ़", "साफ", "ब्रश", "हाथ धो", "नहा"): ("ब्रश", "धो", "साफ़", "साफ", "नहा", "मंज"),
+    ("बचा", "पानी", "पेड़", "प्रकृति"): ("बचा", "बंद", "लगाया", "लगाए", "बोया", "भरा", "संभाल"),
+    ("सोना", "सोने", "नींद", "आराम"): ("सो", "नींद", "आराम", "लेट", "बिस्तर", "आँखें", "बंद"),
+    ("छोटा", "बड़ा"): ("नन्हा", "छोटा", "छोटे", "कुतर", "मदद", "बचा"),
+}
+
+
+def _has(text: str, words) -> bool:
+    return any(w in text for w in words)
+
+
+def logic_problems(story: dict) -> list[str]:
+    """Story checks a child would notice: scenes that do not follow, a lesson the story never showed,
+    something coming back "again" that was never lost. No AI call."""
+    probs = []
+    scenes = story.get("scenes") or []
+    if len(scenes) < 5:
+        return probs
+    lines = [str(s.get("line") or "") for s in scenes]
+    body = [str(s.get("line") or "") for s in scenes if s.get("beat") in ("meet", "problem", "try", "twist", "solve")]
+    pad = lambda t: f" {re.sub(r'[,.!?।]', ' ', t)} "
+    if sum(any(f" {w} " in pad(t) for w in LINKS) for t in body) < 2:
+        probs.append("link the scenes by cause: use 'इसलिए/तो' (so) and 'लेकिन/पर' (but) in at least two of the "
+                     "meet, problem, try, twist and solve lines, so each scene follows from the one before")
+    for k, t in enumerate(lines):
+        if _has(t, AGAIN) and k > 0 and not _has(" ".join(lines[:k]), LOSS):
+            probs.append(f"scene {k + 1} says 'फिर से/दोबारा' (again), but no earlier line shows it was lost or went "
+                         "wrong; show the loss first or drop 'again'")
+    moral = (story.get("moral") or "") + " " + " ".join(t for t in lines if "सीख" in t)
+    shown = " ".join(str(s.get("line") or "") + " " + str((s.get("interaction") or {}).get("reveal") or "")
+                     for s in scenes if s.get("beat") in ("try", "twist", "solve", "celebrate"))
+    for names, evidence in VIRTUES.items():
+        if _has(moral, names) and not _has(shown, evidence):
+            probs.append(f"the lesson talks about '{names[0]}' but the hero never does it; in the twist or solve "
+                         f"scene, let the hero's own choice show it (for example: {', '.join(evidence[:3])})")
+            break
+    for k, sc in enumerate(scenes):
+        it = sc.get("interaction") or {}
+        if it.get("type") == "guess":
+            ans = [w for w in _words(re.sub(r"[!?।,.]", " ", it.get("answer") or ""))
+                   if len(w) > 2 and w not in ("हाँ", "नहीं", "बिल्कुल", "सही", "शाबाश", "वाह")]
+            asked = f"{sc.get('line') or ''} {it.get('prompt') or ''}"
+            if ans and all(w in asked for w in ans):
+                probs.append(f"scene {k + 1} gives the answer away: '{it.get('answer')}' is already in the question; "
+                             "ask without saying it")
+    last = lines[-1].strip()
+    if re.search(r"[?？]", last) and re.search(r"[?？][^?？]*(बाय|फिर मिलेंगे|टाटा)", last):
+        probs.append("the goodbye line must end on the question; move 'फिर मिलेंगे/बाय' before it or drop it")
+    sp = story.get("spine") or {}
+    if sp and any(not sp.get(k) for k in SPINE):
+        probs.append("fill every part of the spine: " + ", ".join(k for k in SPINE if not sp.get(k)))
+    return probs
+
+
 def wps(cfg: dict) -> float:
     """Spoken words per second for this age band (the voices are slowed or sped up to match)."""
     base = float(cfg.get("story", {}).get("words_per_second", 1.9))
@@ -62,9 +130,24 @@ LANGUAGE: very simple, warm, spoken Hindi (Devanagari) like a grandmother or a f
 sentences. No hard Sanskrit or Urdu words, no English except common words kids use (टीचर, बॉल, स्कूल).
 {AGE.get(band, AGE['4-8'])}
 
+FIRST PLAN THE SPINE (return it as "spine"): want (what the hero wants), obstacle (what stops them),
+choice (what the hero decides or does, which shows the lesson), result (what changes because of that choice),
+lesson (the same lesson as the moral). Then write the scenes from the spine.
+
+LINKED STORY (most important): every scene must follow from the one before it, joined by "so" or "but", never
+by "and then". Use simple linking words a child hears: इसलिए, तो, लेकिन, पर, क्योंकि, तभी, जब.
+- The hero solves the problem through THEIR OWN choice, and that choice is the lesson in action. If the lesson
+  is patience, the hero must wait; if it is sharing, the hero must share. Never preach a lesson the story did
+  not show.
+- Never say "फिर से" or "दोबारा" (again) about something unless an earlier line showed it being lost first.
+- A wrong choice has a small, gentle cost that the child can see (a funny fall, a missed treat), never pain.
+- Never show or say the answer to the child's question before the pause.
+- One idea per line. Use the hero's name, not "वह", when a new scene starts.
+
 STORY SHAPE: exactly {story.get('scenes', 10)} scenes, one spoken line each, in this order of beats:
 {', '.join(BEATS)}.
-- hook: at most 8 words, a surprise, a funny sound or a question (no "नमस्ते बच्चों" opening).
+- hook: at most 8 words, a surprise, a funny sound or a question (no "नमस्ते बच्चों" opening). It shows
+  the stake: what the hero wants or what is about to go wrong, so the child wants to know what happens.
 - meet: introduce the hero with a name kids remember (गोलू खरगोश, चिंकी चिड़िया, मोनू बंदर).
 - problem: what the hero wants or what went wrong.
 - try: the first try fails in a FUNNY way (never painful).
@@ -73,7 +156,8 @@ STORY SHAPE: exactly {story.get('scenes', 10)} scenes, one spoken line each, in 
 - solve: the problem is solved by kindness, thinking, teamwork or patience.
 - celebrate: joy, dancing, a happy sound.
 - moral: one short line starting with "सीख:" that says the lesson kindly (no lecturing).
-- goodbye: a cheerful question to the child that links back to the hook so the story loops.
+- goodbye: a cheerful question to the child that links back to the hook so the story loops. It ends on the
+  question, with no "बाय" or "फिर मिलेंगे" after it.
 About {story.get('target_seconds', 55)} seconds when read slowly: {round(story.get('target_seconds', 55) * wps(cfg))} words in total.
 
 CHARACTERS: 1 to 3 characters (plus the narrator). If the story turns on one object (a pot, a kite, a cloud),
@@ -82,8 +166,9 @@ the same id, name and look, so the channel has friends kids recognise. Each new 
  id (latin, lowercase), name (Hindi), kind ({'|'.join(KINDS)}), size ({'|'.join(SIZES)}),
  voice ({'|'.join(VOICE_PRESETS)}), look (ENGLISH: species, colours, one clothing item or accessory; cute,
  friendly, round shapes; no text; e.g. "a small fluffy white bunny with pink ears and a tiny red scarf").
-PLACES: 1 to 3 places with id and look (ENGLISH, bright and cheerful, e.g. "a sunny green forest clearing with
-mushrooms and flowers"). Re-use a place across scenes; change place at most twice.
+PLACES: 2 or 3 places with id and look (ENGLISH, bright and cheerful, e.g. "a sunny green forest clearing with
+mushrooms and flowers"). Move to a new place when the story moves (the try, the twist or the celebration), so
+the picture changes with the story; change place at most twice.
 
 EVERY SCENE:
  place (a place id), speaker ("narrator" or a character id), line (Hindi), mood ({'|'.join(MOODS)}),
@@ -109,7 +194,7 @@ ALSO RETURN: title (Hindi, <= 60 characters, catchy, no clickbait, may end with 
 description (Hindi, 2-3 lines, mention the lesson; no links), tags (8-12, Hindi and English), moral (the lesson),
 end_question (same as the goodbye line's question), age_band, format.
 Answer ONLY the JSON object with keys: title, title_en, description, tags, format, age_band, moral,
-end_question, cast, places, scenes."""
+end_question, spine, cast, places, scenes."""
 
 
 def user_prompt(idea: dict, cast_library: list[dict], cfg: dict, feedback: list[str] | None = None,
@@ -204,6 +289,8 @@ def normalise(story: dict) -> dict:
     story["tags"] = [str(t) for t in (story.get("tags") or [])][:14]
     for k in ("title", "title_en", "description", "moral", "end_question"):
         story[k] = str(story.get(k) or "").strip()
+    sp = story.get("spine") if isinstance(story.get("spine"), dict) else {}
+    story["spine"] = {k: str(sp.get(k) or "").strip()[:200] for k in SPINE} if sp else {}
     return story
 
 
@@ -270,7 +357,7 @@ def validate(story: dict, cfg: dict) -> list[str]:
         probs.append("shorten the title to 60 characters")
     if len({s.get("place") for s in scenes}) > 3:
         probs.append("use at most 3 places")
-    return probs + safety.all_problems(story)
+    return probs + logic_problems(story) + safety.all_problems(story)
 
 
 CRITIC_SYS = """You are a strict, kind children's media editor and critic for a YouTube kids channel (ages 3-12).
@@ -280,23 +367,36 @@ negative behaviour, deceptively educational, hard to follow, sensational or biza
 Also judge: is the hook catchy in 3 seconds? Is the Hindi simple and natural to say aloud? Is there a funny
 moment? Does the interaction invite the child to answer? Is the lesson shown through the story, not preached?
 Is it a happy, satisfying ending? Is every fact true?
+LOGIC: read it as a 5-year-old would. Does every scene follow from the one before ("so" or "but", not "and
+then")? Does the hero's own choice solve the problem, and is that choice the lesson? Is anything said to happen
+"again" that never happened first? Is there a gap a child would ask about ("but why did...?")?
 Answer JSON: {"score": 0-10, "hook": 0-10, "simple_hindi": 0-10, "fun": 0-10, "kindness": 0-10,
-"interaction": 0-10, "follow": 0-10, "problems": ["specific problem with the scene number"],
-"fixes": ["specific fix"]}"""
+"interaction": 0-10, "follow": 0-10, "logic": 0-10, "lesson_shown": 0-10,
+"retell": "the story in one simple Hindi sentence, as a 5-year-old would retell it",
+"gaps": ["a question a child would ask because the story skipped something"],
+"problems": ["specific problem with the scene number"], "fixes": ["specific fix"]}
+The overall score can be no higher than the lower of logic and lesson_shown plus 1."""
 
 
 def critique(cfg: dict, story: dict, log=print) -> dict:
     from .. import llm
-    slim = {k: story.get(k) for k in ("title", "moral", "end_question")}
+    slim = {k: story.get(k) for k in ("title", "moral", "end_question", "spine")}
     slim["scenes"] = [{"beat": s["beat"], "speaker": s["speaker"], "line": s["line"],
                        "interaction": s.get("interaction")} for s in story.get("scenes", [])]
     try:
         data, _, label = llm.generate(cfg, CRITIC_SYS, json.dumps(slim, ensure_ascii=False), want_json=True,
                                       log=log, role="check")
         score = float(data.get("score", 0) or 0)
-        return {"score": max(0.0, min(10.0, score)), "problems": [str(p) for p in data.get("problems") or []][:8],
+        caps = [float(data[k]) for k in ("logic", "lesson_shown") if isinstance(data.get(k), (int, float))]
+        if caps:  # a story that does not hang together cannot score high, however cute it is
+            score = min(score, min(caps) + 1)
+        gaps = [f"a child would ask: {g}" for g in (data.get("gaps") or []) if str(g).strip()][:3]
+        return {"score": max(0.0, min(10.0, score)),
+                "problems": ([str(p) for p in data.get("problems") or []] + gaps)[:10],
                 "fixes": [str(p) for p in data.get("fixes") or []][:8], "by": label,
-                "parts": {k: data.get(k) for k in ("hook", "simple_hindi", "fun", "kindness", "interaction", "follow")}}
+                "retell": str(data.get("retell") or "")[:200],
+                "parts": {k: data.get(k) for k in ("hook", "simple_hindi", "fun", "kindness", "interaction", "follow",
+                                                    "logic", "lesson_shown")}}
     except Exception as e:  # noqa: BLE001
         log(f"  ! kids critic unavailable ({str(e)[:120]}); rule checks only")
         return {"score": None, "problems": [], "fixes": [], "by": "rules only", "parts": {}}

@@ -131,6 +131,20 @@ def judge(video: Path, story: dict, voice: list[dict], times: list[tuple], stats
         item("camera shots vary", len(set(shots)) >= 2 and .2 <= tight <= .8, 6,
              f"{', '.join(f'{shots.count(x)} {x}' for x in ('wide', 'medium', 'close') if x in shots)}",
              "mix wide, medium and close shots (give characters feelings in their lines)")
+    # v4.7: the story itself, not only the pictures (the pond video moved well but its story did not hang together)
+    from .writer import logic_problems
+    gaps = logic_problems(story)
+    item("story hangs together", not gaps, 12, "; ".join(gaps[:2]) or "each scene follows from the one before",
+         "link the scenes by cause, show the lesson in the hero's choice, never give the answer away")
+    beats = [s_.get("beat") for s_ in story.get("scenes", [])]
+    p_at = times[beats.index("problem")][0] if "problem" in beats and len(times) > beats.index("problem") else None
+    item("the problem starts early", p_at is not None and p_at <= 9, 6,
+         f"problem starts at {p_at:.1f} s" if p_at is not None else "no problem scene",
+         "show what the hero wants or what went wrong within the first 8 seconds")
+    if story.get("age_band") == "3-5" and scene_len:
+        avg = sum(scene_len) / len(scene_len)
+        item("calm pace for little ones", avg >= 3.8, 6, f"average scene {avg:.1f} s",
+             "for ages 3-5, give each scene a little longer (fast cutting tires young children)")
     mps = m.get("motion_per_second") or []
     slow = longest = 0
     for v in mps:

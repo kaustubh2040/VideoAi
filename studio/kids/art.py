@@ -46,9 +46,27 @@ def sprite_prompt(cfg: dict, c: dict) -> str:
 
 
 def background_prompt(cfg: dict, p: dict) -> str:
-    return (f"{cfg['art']['style']}. Background scene for a children's cartoon: {p['look']}. An empty stage with no "
-            f"characters, no animals, no people, no text and no letters. Open flat ground across the lower third. "
+    # v4.7: "an empty stage" made the image model draw a real theatre stage (a grey slab and a dark band) in the
+    # pond video; the scene now fills the whole picture like a storybook page
+    return (f"{cfg['art']['style']}. Full-bleed background illustration for a children's cartoon, edge to edge: "
+            f"{p['look']}. The same place continues to every edge of the picture: no stage, no platform, no floor "
+            f"slab, no border, no frame, no curtains, no black or grey bands. No characters, no animals, no people, "
+            f"no text and no letters. Natural open ground in the lower third where characters can stand. "
             f"Tall vertical 9:16 composition, bright cheerful daylight colours unless it is night.")
+
+
+def stage_like(path: Path) -> bool:
+    """True when a picture ends in a flat grey band at the bottom: the look of a theatre stage or a floor slab,
+    not of a place. Such a picture is drawn again. (A dark sky at the top is fine: night scenes have one.)"""
+    try:
+        import numpy as np
+        a = np.asarray(Image.open(path).convert("RGB").resize((96, 168)), dtype=np.float32) / 255
+    except (OSError, ValueError):
+        return False
+
+    bottom = a[-22:]
+    sat = bottom.max(axis=2) - bottom.min(axis=2)
+    return float(bottom.std(axis=(0, 1)).mean()) < .045 and float(sat.mean()) < .10
 
 
 # ---------------------------------------------------------------- cut-out
@@ -120,8 +138,12 @@ def cutout(src: Image.Image, key: tuple[int, int, int] | None = None) -> tuple[I
         problems.append("character is cut off at the top or bottom")
     out = np.dstack([np.clip(rgb, 0, 255), a * 255]).astype(np.uint8)
     pad = 6
+    # v4.7: the bottom edge is the last row with real body in it (a few stray specks or a faint drawn shadow
+    # under the feet made characters look like they float above their own shadow)
+    rows = np.nonzero((a > .5).sum(axis=1) >= max(3, int(w * .004)))[0]
+    bottom = int(rows.max()) + 1 if len(rows) else int(ys.max()) + 1
     x0, x1 = max(0, xs.min() - pad), min(w, xs.max() + pad + 1)
-    y0, y1 = max(0, ys.min() - pad), min(h, ys.max() + pad + 1)
+    y0, y1 = max(0, ys.min() - pad), min(h, bottom)
     return Image.fromarray(out, "RGBA").crop((x0, y0, x1, y1)), problems
 
 
@@ -140,12 +162,14 @@ def cast_dir(cid: str) -> Path:
     return kc.CAST / re.sub(r"[^a-z0-9_]", "", cid.lower())
 
 
-def library() -> list[dict]:
+def library(include_practice: bool = False) -> list[dict]:
+    """Characters already drawn. Practice-run drawings (made offline, provider "mock") are left out, so the
+    writer never builds a real story around them."""
     out = []
     for m in sorted(kc.CAST.glob("*/meta.json")):
         try:
             d = json.loads(m.read_text(encoding="utf-8"))
-            if (m.parent / "sprite.png").exists():
+            if (m.parent / "sprite.png").exists() and (include_practice or d.get("provider") != "mock"):
                 out.append(d)
         except (OSError, ValueError):
             continue
@@ -161,14 +185,21 @@ def character(cfg: dict, c: dict, mock: bool = False, log=print) -> dict:
     """The cut-out picture of one character, from the library or newly drawn. Returns meta with 'sprite' path."""
     d = cast_dir(c["id"])
     meta_p = d / "meta.json"
+    practice = mock or "mock" in cfg["images"].get("order", [])
+    # v4.7: a practice drawing (the round no-arms figure in the pond video) is never reused in a real video;
+    # the real run draws the character properly and replaces it
+    usable = lambda m: practice or m.get("provider") != "mock"  # noqa: E731
     if meta_p.exists() and (d / "sprite.png").exists() and cfg.get("art", {}).get("reuse_cast", True):
         meta = json.loads(meta_p.read_text(encoding="utf-8"))
-        if _similar(meta.get("look", ""), c["look"]) >= .25 or meta.get("locked"):
+        if (_similar(meta.get("look", ""), c["look"]) >= .25 or meta.get("locked")) and usable(meta):
             return {**meta, "sprite": str(d / "sprite.png"), "reused": True}
-        d = cast_dir(f"{c['id']}{_slug(c['look'], 4)}")
-        meta_p = d / "meta.json"
-        if meta_p.exists() and (d / "sprite.png").exists():
-            return {**json.loads(meta_p.read_text(encoding="utf-8")), "sprite": str(d / "sprite.png"), "reused": True}
+        if usable(meta):
+            d = cast_dir(f"{c['id']}{_slug(c['look'], 4)}")
+            meta_p = d / "meta.json"
+            if meta_p.exists() and (d / "sprite.png").exists():
+                m2 = json.loads(meta_p.read_text(encoding="utf-8"))
+                if usable(m2):
+                    return {**m2, "sprite": str(d / "sprite.png"), "reused": True}
     d.mkdir(parents=True, exist_ok=True)
     key = key_colour(c["look"])
     W, H = int(cfg["art"].get("sprite_width", 768)), int(cfg["art"].get("sprite_height", 1024))
@@ -197,14 +228,31 @@ def background(cfg: dict, p: dict, mock: bool = False, log=print) -> Path:
     places = kc.CAST / "_places"
     places.mkdir(parents=True, exist_ok=True)
     out = places / f"{_slug(p['look'])}.png"
+    side = out.with_suffix(".json")
+    practice = mock or "mock" in cfg["images"].get("order", [])
     if out.exists():
-        return out
+        try:
+            made_by = json.loads(side.read_text(encoding="utf-8")).get("provider") if side.exists() else None
+        except (OSError, ValueError):
+            made_by = None
+        if practice or (made_by != "mock" and not stage_like(out)):
+            return out
+        log(f"  place picture is a practice drawing or looks like a stage; drawing it again: {p['look'][:60]}")
     W, H = int(cfg["art"].get("background_width", 768)), int(cfg["art"].get("background_height", 1344))
-    if mock or "mock" in cfg["images"].get("order", []):
+    if practice:
         mock_background(p["look"], out, W, H)
+        info = {"provider": "mock"}
     else:
         log(f"  drawing place: {p['look'][:70]}")
-        _generate(cfg, background_prompt(cfg, p), out, W, H, int(_slug(p["look"], 8), 16) % (2**31 - 1), log)
+        seed = int(_slug(p["look"], 8), 16) % (2**31 - 1)
+        info = {}
+        for attempt in range(2):
+            info = _generate(cfg, background_prompt(cfg, p), out, W, H, seed + attempt * 7919, log) or {}
+            if not stage_like(out):
+                break
+            log("  ! place picture looks like a stage or has a frame, drawing again")
+    side.write_text(json.dumps({"look": p["look"], "provider": (info or {}).get("provider")}, ensure_ascii=False),
+                    encoding="utf-8")
     return out
 
 
@@ -212,8 +260,16 @@ def credits_needed(cfg: dict, story: dict) -> dict:
     """Pictures still to draw for this story, and roughly how many Cloudflare credits they cost."""
     tiles = lambda w, h: math.ceil(w / 512) * math.ceil(h / 512)  # noqa: E731
     art = cfg.get("art", {})
-    new_c = [c for c in story.get("cast", []) if not (cast_dir(c["id"]) / "sprite.png").exists()]
-    new_p = [p for p in story.get("places", []) if not (kc.CAST / "_places" / f"{_slug(p['look'])}.png").exists()]
+    def practice(meta: Path) -> bool:  # practice drawings are drawn again in a real run
+        try:
+            return json.loads(meta.read_text(encoding="utf-8")).get("provider") == "mock"
+        except (OSError, ValueError):
+            return False
+
+    new_c = [c for c in story.get("cast", []) if not (cast_dir(c["id"]) / "sprite.png").exists()
+             or practice(cast_dir(c["id"]) / "meta.json")]
+    new_p = [p for p in story.get("places", []) if not (kc.CAST / "_places" / f"{_slug(p['look'])}.png").exists()
+             or practice(kc.CAST / "_places" / f"{_slug(p['look'])}.json")]
     cost = (len(new_c) * tiles(art.get("sprite_width", 768), art.get("sprite_height", 1024))
             + len(new_p) * tiles(art.get("background_width", 768), art.get("background_height", 1344))) * 26.05
     return {"characters": len(new_c), "places": len(new_p), "credits": round(cost)}

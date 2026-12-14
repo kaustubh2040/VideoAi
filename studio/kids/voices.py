@@ -14,12 +14,36 @@ DELIVERY = {"happy": "energetic", "excited": "energetic", "funny": "energetic", 
             "sad": "somber"}
 
 
+PITCH_RANGE = (-30, 50)  # v4.7: beyond this edge-tts voices start to sound robotic and buzzy
+SHARED_STEP = [(0, 0), (14, 6), (-12, -5)]  # (pitch Hz, rate %) for the 1st, 2nd and 3rd character on one preset
+
+
+def _hz(v) -> int:
+    try:
+        return int(round(float(str(v).replace("Hz", "").replace("+", ""))))
+    except ValueError:
+        return 0
+
+
 def voice_for(cfg: dict, story: dict, speaker: str) -> dict:
     presets = cfg.get("voices", {})
     if speaker == "narrator":
         return presets.get("narrator", {"voice": "hi-IN-SwaraNeural", "rate": "-6%", "pitch": "+0Hz"})
-    c = next((c for c in story.get("cast", []) if c["id"] == speaker), None)
-    return presets.get((c or {}).get("voice", "child"), presets.get("child", {"voice": "hi-IN-SwaraNeural"}))
+    cast = story.get("cast", [])
+    c = next((c for c in cast if c["id"] == speaker), None)
+    preset = (c or {}).get("voice", "child")
+    v = dict(presets.get(preset, presets.get("child", {"voice": "hi-IN-SwaraNeural"})))
+    # v4.7: two characters on the same preset used to sound identical; each gets its own small shift
+    same = [x["id"] for x in cast if x.get("voice", "child") == preset and x.get("kind") != "object"]
+    dp, dr = SHARED_STEP[same.index(speaker) % len(SHARED_STEP)] if speaker in same else (0, 0)
+    base = _hz(v.get("pitch", "+0Hz"))
+    if not PITCH_RANGE[0] <= base + dp <= PITCH_RANGE[1]:
+        dp = -dp  # near the edge, shift the other way so the two voices still differ
+    pitch = max(PITCH_RANGE[0], min(PITCH_RANGE[1], base + dp))
+    v["pitch"] = f"{pitch:+d}Hz"
+    if dr:
+        v["rate"] = f"{tts._num(v.get('rate', '+0%')) + dr:+d}%"
+    return v
 
 
 def _tts_cfg(v: dict, story_band: str) -> dict:

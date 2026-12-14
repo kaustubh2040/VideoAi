@@ -43,6 +43,15 @@ def _answer_index(it: dict) -> int:
 
 
 # ---------------------------------------------------------------- captions and overlays
+def split_at_pause(words: list[dict], pause) -> list[list[dict]]:
+    """Words before the child's thinking pause and words after it (times are relative to the scene)."""
+    if not pause:
+        return [list(words)] if words else []
+    before = [w for w in words if w["start"] < pause[0]]
+    after = [w for w in words if w["start"] >= pause[0]]
+    return [g for g in (before, after) if g]
+
+
 def build_ass(story: dict, voice: list[dict], times: list, sprites: dict, rc: dict, path: Path) -> tuple[list[dict], dict]:
     """Writes captions.ass. Returns (sound cues, stats)."""
     W, H = int(rc.get("width", 1080)), int(rc.get("height", 1920))
@@ -76,10 +85,23 @@ def build_ass(story: dict, voice: list[dict], times: list, sprites: dict, rc: di
         hide_caps = sc["beat"] == "moral" and story.get("moral")
         # captions, word by word
         if not hide_caps:
-            chunks = base_render.chunk_words([w for w in va["words"]], max_words=4, max_chars=22)
+            # v4.7: the question and the answer are captioned apart, so a caption never mixes the two and the
+            # answer ("बिल्कुल सही!") cannot show during the countdown
+            groups = split_at_pause(va["words"], va.get("pause"))
+            chunks, ends = [], []
+            for g, grp in enumerate(groups):
+                cs = base_render.chunk_words(grp, max_words=4, max_chars=22)
+                for ci_, ch in enumerate(cs):
+                    if ci_ + 1 < len(cs):
+                        ends.append(t0 + cs[ci_ + 1][0]["start"])
+                    elif g == 0 and len(groups) > 1:
+                        ends.append(pause[0])
+                    else:
+                        ends.append(t0 + ch[-1]["end"] + .45)
+                chunks += cs
             for ci, ch in enumerate(chunks):
                 a = t0 + ch[0]["start"]
-                nxt = chunks[ci + 1][0]["start"] + t0 if ci + 1 < len(chunks) else t0 + ch[-1]["end"] + .45
+                nxt = ends[ci]
                 if pause and a < pause[0] < nxt:
                     nxt = pause[0]
                 b = min(nxt, t1)

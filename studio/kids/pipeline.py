@@ -98,6 +98,15 @@ def make(base_cfg: dict | None = None, idea: dict | None = None, mock: bool = Fa
     if mock:
         cfg["llm"]["order"], cfg["images"]["order"] = ["mock"], ["mock"]
     t_start = time.time()
+    took: dict[str, float] = {}  # v4.7: minutes per stage, so a slow PC shows which step to speed up
+    mark = [time.time()]
+
+    def lap(name: str):
+        now = time.time()
+        took[name] = round((now - mark[0]) / 60, 2)
+        mark[0] = now
+        log(f"  [{name}: {took[name]:.1f} min]")
+
     story = None
     if folder and (Path(folder) / "story.json").exists():
         folder = Path(folder)
@@ -113,6 +122,7 @@ def make(base_cfg: dict | None = None, idea: dict | None = None, mock: bool = Fa
         folder = new_folder(story)
         _save(folder / "story.json", story)
         log(f"Story: {story['title']} ({len(story['scenes'])} scenes, {writer.spoken_words(story)} words)")
+    lap("story")
     meta_p = folder / "meta.json"
     rc = cfg["render"]
     # pictures
@@ -128,19 +138,23 @@ def make(base_cfg: dict | None = None, idea: dict | None = None, mock: bool = Fa
         sprites[c["id"]] = {"path": m["sprite"], "size": im.size, "cast_size": c.get("size", "medium"),
                             "flip": m.get("flip", False)}
     backgrounds = {p["id"]: art.background(cfg, p, mock=mock, log=log) for p in story["places"]}
+    lap("pictures")
     # voices, animation, overlays, sound
     voice = voices.narrate(cfg, story, folder / "audio", mock=mock, log=log)
+    lap("voices")
     times = render.timeline(voice, int(rc.get("fps", 30)))
     jobs = animate.build_jobs(story, voice, sprites, backgrounds, folder, rc)
     todo = [j for j in jobs if not Path(j["out"]).exists()]
     if todo:
         animate.render_all(todo, log=log)
+    lap("animation")
     log("Adding captions, cartoon effects and quiz moments...")
     cues, stats = render.build_ass(story, voice, times, sprites, rc, folder / "captions.ass")
     mix = render.mix_audio(voice, times, cues, story, folder, rc)
     final = render.assemble([j["out"] for j in jobs], mix, folder / "captions.ass", folder / "final.mp4", rc)
     doctor.remaster_audio(final)
     thumb = render.thumbnail(final, story, voice, times, folder / "thumbnail.jpg")
+    lap("captions, sound and final video")
     result = qa(final, story, cfg, voice, stats, cast)
     log("Judging the finished video (motion, pacing, colour, variety)...")
     verdict = judge.judge(final, story, voice, times, stats, topics.history())
@@ -152,9 +166,10 @@ def make(base_cfg: dict | None = None, idea: dict | None = None, mock: bool = Fa
     if verdict["score"] < 65:
         result["status"] = "needs_attention"
     result["judge"] = verdict["score"]
+    lap("checks")
     meta = {"title": story["title"], "video": str(final), "thumbnail": str(thumb) if thumb else "",
             "status": result["status"], "qa": result, "upload": upload_meta(story, cfg), "stats": stats,
-            "format": story.get("format"), "minutes": round((time.time() - t_start) / 60, 1),
+            "format": story.get("format"), "minutes": round((time.time() - t_start) / 60, 1), "stage_minutes": took,
             "cast": {k: {"name": v.get("name"), "reused": v.get("reused")} for k, v in cast.items()},
             "created": time.strftime("%Y-%m-%d %H:%M"), "uploaded": None}
     _save(meta_p, meta)
