@@ -64,7 +64,9 @@ the research notes, the eyewitness is named on screen, one real licensed photo p
 English title localisation, steadier faces and period-correct buildings.
 
 Later starts take a few seconds. Your keys and settings are also saved in your Windows user profile, so a
-newer download of the studio finds them automatically.
+newer download of the studio finds them automatically. From v4.7 the kids section's settings, its drawn
+characters and places, and its list of past videos also come across from your last download, so a new ZIP
+starts ready to use.
 
 ### Free API keys you need
 

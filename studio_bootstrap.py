@@ -80,6 +80,13 @@ def legacy_projects():
             for p in base.glob(pattern):
                 if p.is_dir() and p.resolve() != ROOT.resolve() and p not in found:
                     found.append(p)
+        # v4.7: GitHub "Download ZIP" folders (VideoAi-main, and VideoAi-main\VideoAi-main when Windows
+        # extracts into a folder of the same name); only folders that really are this studio count
+        for pattern in ('VideoAi*', 'videoai*', 'VideoAi*/VideoAi*', 'videoai*/videoai*'):
+            for p in base.glob(pattern):
+                if (p.is_dir() and (p / 'studio_bootstrap.py').is_file() and p.resolve() != ROOT.resolve()
+                        and p not in found):
+                    found.append(p)
     return found
 
 
@@ -154,6 +161,61 @@ def restore_topic_history():
         local.parent.mkdir(exist_ok=True)
         shutil.copy2(max(candidates)[1], local)
         message('Imported previously used history topics to avoid repeating them.')
+
+
+def _dir_size(path, limit):
+    total = 0
+    for f in path.rglob('*'):
+        if f.is_file():
+            total += f.stat().st_size
+            if total > limit:
+                break
+    return total
+
+
+def restore_kids():
+    """v4.7: the kids section's own settings, its drawn characters and its list of past videos come with you to
+    a newer download, like the keys do. Nothing in this folder is ever overwritten."""
+    import json
+    kids = ROOT / 'kids'
+    kids.mkdir(exist_ok=True)
+    store = settings_store()
+    store.mkdir(parents=True, exist_ok=True)
+    config, saved = kids / 'config.toml', store / 'kids_config.toml'
+    previous = sorted(legacy_projects(), key=lambda p: p.stat().st_mtime, reverse=True)
+    if config.is_file():
+        shutil.copy2(config, saved)
+    elif saved.is_file():
+        shutil.copy2(saved, config)
+        message('Restored saved kids settings.')
+    else:
+        old = next((p / 'kids' / 'config.toml' for p in previous if (p / 'kids' / 'config.toml').is_file()), None)
+        if old:
+            shutil.copy2(old, config)
+            shutil.copy2(config, saved)
+            message('Imported kids settings from an older download.')
+    history = kids / 'data' / 'history.json'
+    if not history.is_file():
+        for p in previous:
+            old = p / 'kids' / 'data' / 'history.json'
+            try:
+                if old.is_file() and old.stat().st_size < 2_000_000 and isinstance(
+                        json.loads(old.read_text(encoding='utf-8')), list):
+                    history.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(old, history)
+                    message('Imported the list of earlier kids videos (keeps new videos different).')
+                    break
+            except (OSError, UnicodeError, ValueError):
+                continue
+    cast = kids / 'cast'
+    if not (cast.is_dir() and any(cast.iterdir())):
+        for p in previous:
+            old = p / 'kids' / 'cast'
+            # drawn characters and places are reused for free; videos in kids\output are left where they are
+            if old.is_dir() and any(old.glob('*/sprite.png')) and _dir_size(old, 500_000_000) <= 500_000_000:
+                shutil.copytree(old, cast, dirs_exist_ok=True)
+                message('Imported your drawn kids characters and places from an older download.')
+                break
 
 
 def _ffmpeg_candidates():
@@ -260,11 +322,15 @@ def start_streamlit(py):
 
 def main():
     os.chdir(ROOT)
-    message('Local Shorts Studio v4.6 starting')
+    message('Local Shorts Studio v4.7 starting')
     if sys.version_info < (3, 11) or sys.version_info >= (3, 13):
         raise RuntimeError('Python 3.11 or 3.12 (64-bit) required. Detected: ' + sys.version)
     restore_settings()
     restore_topic_history()
+    try:
+        restore_kids()
+    except Exception as exc:  # never stop the studio over a copy
+        message('kids settings import skipped: ' + redact(str(exc)))
     ask_for_keys_once()
     try:  # v3.8: add new settings (trends, fact-check rounds, ...) without changing existing values
         subprocess.run([sys.executable, str(ROOT / 'configure.py'), '--add-missing'], cwd=ROOT, timeout=60)
