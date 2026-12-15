@@ -20,7 +20,7 @@ def kids_dirs(tmp_path, monkeypatch):
 
 
 def _cfg(real=False):
-    cfg = kc.load({**load_config(), "_kids_overrides": {"age_band": "4-8"}})
+    cfg = kc.classic(kc.load({**load_config(), "_kids_overrides": {"age_band": "4-8"}}))
     cfg["images"]["order"] = ["cloudflare"] if real else ["mock"]
     return cfg
 

@@ -173,6 +173,7 @@ class Board:
     H: int = 1920
     font: str = "Nirmala UI"
     lines: list[str] = field(default_factory=list)
+    clip_top: float = 0.0  # v4.8: screen-wide effects are drawn only below this line (under the captions)
 
     @property
     def z(self) -> float:
@@ -181,6 +182,8 @@ class Board:
     def ev(self, layer: int, a: float, b: float, tags: str, body: str, style: str = "K"):
         if b - a < 0.04:
             return
+        if self.clip_top > 0 and r"\clip" not in tags:
+            tags += rf"\clip(0,{_n(self.clip_top)},{self.W},{self.H})"
         self.lines.append(f"Dialogue: {layer},{_t(a)},{_t(b)},{style},,0,0,0,,{{{tags}}}{body}")
 
     def shape(self, layer, a, b, x, y, path, colour, *, extra="", alpha="&H00&", bord=0, bcol=INK, fad=(120, 160)):

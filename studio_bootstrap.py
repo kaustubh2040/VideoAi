@@ -218,6 +218,31 @@ def restore_kids():
                 break
 
 
+def restore_stories():
+    """v4.8: the Stories 18-24 section's settings and its list of past stories come with you to a newer
+    download. Nothing in this folder is ever overwritten."""
+    stories = ROOT / 'stories'
+    stories.mkdir(exist_ok=True)
+    store = settings_store()
+    store.mkdir(parents=True, exist_ok=True)
+    config, saved = stories / 'config.toml', store / 'stories_config.toml'
+    previous = sorted(legacy_projects(), key=lambda p: p.stat().st_mtime, reverse=True)
+    if config.is_file():
+        shutil.copy2(config, saved)
+    elif saved.is_file():
+        shutil.copy2(saved, config)
+        message('Restored saved Stories 18-24 settings.')
+    history = stories / 'data' / 'history.json'
+    if not history.is_file():
+        for p in previous:
+            old = p / 'stories' / 'data' / 'history.json'
+            if old.is_file() and old.stat().st_size < 2_000_000:
+                history.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(old, history)
+                message('Imported the list of earlier Stories 18-24 videos.')
+                break
+
+
 def _ffmpeg_candidates():
     appdata = os.getenv('LOCALAPPDATA', '')
     found = []
@@ -322,7 +347,7 @@ def start_streamlit(py):
 
 def main():
     os.chdir(ROOT)
-    message('Local Shorts Studio v4.7 starting')
+    message('Local Shorts Studio v4.8 starting')
     if sys.version_info < (3, 11) or sys.version_info >= (3, 13):
         raise RuntimeError('Python 3.11 or 3.12 (64-bit) required. Detected: ' + sys.version)
     restore_settings()
@@ -331,6 +356,10 @@ def main():
         restore_kids()
     except Exception as exc:  # never stop the studio over a copy
         message('kids settings import skipped: ' + redact(str(exc)))
+    try:
+        restore_stories()
+    except Exception as exc:  # never stop the studio over a copy
+        message('stories settings import skipped: ' + redact(str(exc)))
     ask_for_keys_once()
     try:  # v3.8: add new settings (trends, fact-check rounds, ...) without changing existing values
         subprocess.run([sys.executable, str(ROOT / 'configure.py'), '--add-missing'], cwd=ROOT, timeout=60)

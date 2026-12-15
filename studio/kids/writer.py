@@ -15,6 +15,9 @@ from . import safety
 from .assets import COUNT_ITEMS, guess_item
 
 BEATS = ["hook", "meet", "problem", "try", "ask", "twist", "solve", "celebrate", "moral", "goodbye"]
+# v4.8: a pure story (no quiz, no preaching). "turn" = the moment things get worse; "heart" = how the hero feels now
+STORY_BEATS = ["hook", "meet", "problem", "try", "turn", "twist", "solve", "celebrate", "heart", "goodbye"]
+ALL_BEATS = list(dict.fromkeys(BEATS + STORY_BEATS))
 ACTIONS = ["idle", "hop", "jump", "walk_in", "walk_out", "run", "shake", "nod", "spin", "sleep", "bounce", "hide",
            "peek", "wobble", "dance", "wave", "think", "fly", "fall", "cheer"]
 MOODS = ["happy", "curious", "excited", "funny", "surprised", "sad", "calm", "sleepy", "brave", "proud"]
@@ -85,7 +88,7 @@ def logic_problems(story: dict) -> list[str]:
                          "wrong; show the loss first or drop 'again'")
     moral = (story.get("moral") or "") + " " + " ".join(t for t in lines if "सीख" in t)
     shown = " ".join(str(s.get("line") or "") + " " + str((s.get("interaction") or {}).get("reveal") or "")
-                     for s in scenes if s.get("beat") in ("try", "twist", "solve", "celebrate"))
+                     for s in scenes if s.get("beat") in ("try", "turn", "twist", "solve", "celebrate", "heart"))
     for names, evidence in VIRTUES.items():
         if _has(moral, names) and not _has(shown, evidence):
             probs.append(f"the lesson talks about '{names[0]}' but the hero never does it; in the twist or solve "
@@ -109,6 +112,64 @@ def logic_problems(story: dict) -> list[str]:
     return probs
 
 
+def quiz_on(cfg: dict) -> bool:
+    return bool(cfg.get("story", {}).get("quiz", False))
+
+
+def lesson_line_on(cfg: dict) -> bool:
+    return bool(cfg.get("story", {}).get("lesson_line", False))
+
+
+def beats(cfg: dict) -> list[str]:
+    if quiz_on(cfg):
+        return BEATS if lesson_line_on(cfg) else [b if b != "moral" else "heart" for b in BEATS]
+    return STORY_BEATS if not lesson_line_on(cfg) else [b if b != "heart" else "moral" for b in STORY_BEATS]
+
+
+def apply_settings(story: dict, cfg: dict) -> dict:
+    """With the quiz off, no scene stops to ask the child anything; with the lesson line off, a "सीख:" line
+    becomes a warm "heart" line (the words stay, the label goes)."""
+    for s in story.get("scenes") or []:
+        if not quiz_on(cfg):
+            s["interaction"] = None
+            if s.get("beat") == "ask":
+                s["beat"] = "turn"
+        if not lesson_line_on(cfg) and (s.get("beat") == "moral" or "सीख" in (s.get("line") or "")):
+            s["beat"] = "heart"
+            s["line"] = re.sub(r"^\s*सीख\s*[:：-]?\s*", "", s.get("line") or "").strip()
+    return story
+
+
+def _shape(cfg: dict) -> str:
+    st = cfg.get("story", {})
+    bs = beats(cfg)
+    desc = {
+        "hook": "at most 8 words: a surprise, a sound or a sharp question that shows the stake, what the hero wants "
+                "or what is about to go wrong, so the viewer must know what happens (no \"नमस्ते बच्चों\" opening)",
+        "meet": "introduce the hero with a name kids remember (गोलू खरगोश, चिंकी चिड़िया, मोनू बंदर) and one detail "
+                "that makes them lovable",
+        "problem": "what the hero wants or what went wrong, with a clear reason it matters today",
+        "try": "the first try fails in a FUNNY way (never painful)",
+        "ask": "talk to the child directly and ask them (an \"interaction\", see below). The line ends with the question",
+        "turn": "things get worse or a surprise appears (a storm, a missing piece, time running out); the viewer "
+                "holds their breath. Gentle suspense, never truly scary",
+        "twist": "a helper, a smart idea, or a surprise the viewer did not see coming but that makes sense",
+        "solve": "the problem is solved by the hero's OWN brave, clever or kind choice",
+        "celebrate": "joy, dancing, a happy sound",
+        "moral": "one short line starting with \"सीख:\" that says the lesson kindly (no lecturing)",
+        "heart": "one warm line that shows how the hero feels or what they now understand, through a feeling or an "
+                 "action, never with the word \"सीख\" and never as a lecture",
+        "goodbye": "a cheerful question to the child that links back to the hook so the story loops. It ends on the "
+                   "question, with no \"बाय\" or \"फिर मिलेंगे\" after it",
+    }
+    n = int(st.get("scenes", 10))
+    extra = n - len(bs)
+    more = (f" You have {extra} more scene{'s' if extra > 1 else ''} than beats: give the extra scenes to try, turn "
+            "or twist (the exciting middle), with the same beat name." if extra > 0 else "")
+    return (f"STORY SHAPE: exactly {n} scenes, one spoken line each, in this order of beats: {', '.join(bs)}.{more}\n"
+            + "\n".join(f"- {b}: {desc[b]}." for b in bs))
+
+
 def wps(cfg: dict) -> float:
     """Spoken words per second for this age band (the voices are slowed or sped up to match)."""
     base = float(cfg.get("story", {}).get("words_per_second", 1.9))
@@ -123,11 +184,24 @@ def _asset_ids() -> list[str]:
 def system_prompt(cfg: dict) -> str:
     ch, story = cfg.get("channel", {}), cfg.get("story", {})
     band = ch.get("age_band", "4-8")
-    return f"""You are a loved children's storyteller and animation writer for a Hindi YouTube Shorts channel
-for kids aged 3 to 12 (watching with parents). You write ONE short animated story as JSON.
+    quiz = quiz_on(cfg)
+    inter = (f"""interaction: null, except in the "ask" scene (and optionally one more), where it is
+ {{{{"type": {'|'.join(INTERACTIONS)}, "prompt": "short Hindi question shown on screen",
+   "options": ["A", "B"] (only for choose), "answer": "short Hindi answer shown after the pause",
+   "reveal": "one short Hindi line spoken after the pause", "count": number 2-6 (only for count),
+   "item": what is counted, one of {'|'.join(COUNT_ITEMS)} (only for count; it is drawn on screen),
+   "target": character id (only for find)}}}}.
+ Types: {json.dumps(INTERACTIONS, ensure_ascii=False)}""" if quiz else
+             "interaction: always null (this channel tells pure stories: no quiz, no questions that stop the story, "
+             "no study content).")
+    return f"""You are a much-loved Hindi storyteller and animation writer, as good as the best animated film writers,
+for a Hindi YouTube Shorts channel for kids aged 3 to 12 (watching with parents). You write ONE short animated
+story as JSON. It must be 100% ORIGINAL (no famous cartoon, film or book characters or plots), so gripping that a
+child watches to the very last second, and so well made that a 22-year-old watching with them enjoys it too:
+real stakes, a surprise they do not see coming, a clever turn, a warm and satisfying ending.
 
-LANGUAGE: very simple, warm, spoken Hindi (Devanagari) like a grandmother or a favourite teacher talks. Short
-sentences. No hard Sanskrit or Urdu words, no English except common words kids use (टीचर, बॉल, स्कूल).
+LANGUAGE: simple, warm, spoken Hindi (Devanagari), exactly as a real storyteller talks out loud, with feeling,
+sound words (धप्प, छपाक, सर्र) and short sentences that are easy to say. Never textbook Hindi. No hard Sanskrit or Urdu words, no English except common words kids use (टीचर, बॉल, स्कूल).
 {AGE.get(band, AGE['4-8'])}
 
 FIRST PLAN THE SPINE (return it as "spine"): want (what the hero wants), obstacle (what stops them),
@@ -144,20 +218,7 @@ by "and then". Use simple linking words a child hears: इसलिए, तो, 
 - Never show or say the answer to the child's question before the pause.
 - One idea per line. Use the hero's name, not "वह", when a new scene starts.
 
-STORY SHAPE: exactly {story.get('scenes', 10)} scenes, one spoken line each, in this order of beats:
-{', '.join(BEATS)}.
-- hook: at most 8 words, a surprise, a funny sound or a question (no "नमस्ते बच्चों" opening). It shows
-  the stake: what the hero wants or what is about to go wrong, so the child wants to know what happens.
-- meet: introduce the hero with a name kids remember (गोलू खरगोश, चिंकी चिड़िया, मोनू बंदर).
-- problem: what the hero wants or what went wrong.
-- try: the first try fails in a FUNNY way (never painful).
-- ask: talk to the child directly and ask them (an "interaction", see below). The line ends with the question.
-- twist: a helper, a smart idea, or a surprise.
-- solve: the problem is solved by kindness, thinking, teamwork or patience.
-- celebrate: joy, dancing, a happy sound.
-- moral: one short line starting with "सीख:" that says the lesson kindly (no lecturing).
-- goodbye: a cheerful question to the child that links back to the hook so the story loops. It ends on the
-  question, with no "बाय" or "फिर मिलेंगे" after it.
+{_shape(cfg)}
 About {story.get('target_seconds', 55)} seconds when read slowly: {round(story.get('target_seconds', 55) * wps(cfg))} words in total.
 
 CHARACTERS: 1 to 3 characters (plus the narrator). If the story turns on one object (a pot, a kite, a cloud),
@@ -175,23 +236,19 @@ EVERY SCENE:
  on_stage: list of characters visible, each {{"id", "pos": left|center|right, "action": one of
  {'|'.join(ACTIONS)}, "face": left|right}} (the speaker must be on stage unless the narrator speaks),
  fx: 0 to 2 effect ids from this list that match the moment: {', '.join(_asset_ids())},
- interaction: null, except in the "ask" scene (and optionally one more), where it is
- {{"type": {'|'.join(INTERACTIONS)}, "prompt": "short Hindi question shown on screen",
-   "options": ["A", "B"] (only for choose), "answer": "short Hindi answer shown after the pause",
-   "reveal": "one short Hindi line spoken after the pause", "count": number 2-6 (only for count),
-   "item": what is counted, one of {'|'.join(COUNT_ITEMS)} (only for count; it is drawn on screen),
-   "target": character id (only for find)}}.
- Types: {json.dumps(INTERACTIONS, ensure_ascii=False)}
+ {inter}
 
 KIDS QUALITY RULES (YouTube kids & family quality principles):
 - Show kindness, curiosity, sharing, honesty, courage, healthy habits, respect for nature and family.
-- Never scary, violent, sad endings, death, monsters, weapons, dangerous acts a child could copy, rude names,
+- Gentle suspense is good; never truly scary, violent, sad endings, death, monsters, weapons, dangerous acts a child could copy, rude names,
   bullying, unhealthy food as a daily habit, ads, brands, "subscribe", or famous cartoon characters.
 - Not "deceptively educational": facts must be true and simple. Not sensational or bizarre.
 - A clear story kids can follow, with feelings, a funny moment, and a happy ending.
+- Use a fresh, vivid setting (a snowy mountain, a desert night, a river village, a busy city station, the sea
+  floor, space, another country) and make the places look different from each other.
 
 ALSO RETURN: title (Hindi, <= 60 characters, catchy, no clickbait, may end with 1 emoji), title_en,
-description (Hindi, 2-3 lines, mention the lesson; no links), tags (8-12, Hindi and English), moral (the lesson),
+description (Hindi, 2-3 lines, mention the lesson; no links), tags (8-12, Hindi and English), moral (the lesson in one line, for the description),
 end_question (same as the goodbye line's question), age_band, format.
 Answer ONLY the JSON object with keys: title, title_en, description, tags, format, age_band, moral,
 end_question, spine, cast, places, scenes."""
@@ -281,7 +338,7 @@ def normalise(story: dict) -> dict:
                 it["item"] = raw if raw in COUNT_ITEMS else guess_item(it["prompt"], str(s.get("line") or ""))
         if it and it["type"] == "find" and it["target"] and it["target"] not in {x["id"] for x in stage}:
             stage = _spread((stage + [{"id": it["target"], "pos": "right", "action": "peek", "face": "left"}])[-3:])
-        scenes.append({"beat": s.get("beat") if s.get("beat") in BEATS else (BEATS[k] if k < len(BEATS) else "solve"),
+        scenes.append({"beat": s.get("beat") if s.get("beat") in ALL_BEATS else (BEATS[k] if k < len(BEATS) else "solve"),
                        "place": place, "speaker": speaker, "line": str(s.get("line") or "").strip(),
                        "mood": s.get("mood") if s.get("mood") in MOODS else "happy", "on_stage": stage,
                        "fx": [f for f in (s.get("fx") or []) if f in assets][:2], "interaction": it})
@@ -291,6 +348,8 @@ def normalise(story: dict) -> dict:
         story[k] = str(story.get(k) or "").strip()
     sp = story.get("spine") if isinstance(story.get("spine"), dict) else {}
     story["spine"] = {k: str(sp.get(k) or "").strip()[:200] for k in SPINE} if sp else {}
+    if story.get("practice"):
+        story["practice"] = True
     return story
 
 
@@ -314,7 +373,8 @@ def validate(story: dict, cfg: dict) -> list[str]:
     max_words = {"3-5": 9, "4-8": 12, "7-12": 14}.get(band, 12)
     scenes = story.get("scenes") or []
     want = int(st.get("scenes", 10))
-    if not (want - 1 <= len(scenes) <= want + 2):
+    practice = bool(story.get("practice"))  # hand-written practice stories keep their own length
+    if not practice and not (want - 1 <= len(scenes) <= want + 2):
         probs.append(f"write exactly {want} scenes (now {len(scenes)})")
     if not story.get("cast"):
         probs.append("add 1 to 3 characters in 'cast'")
@@ -324,10 +384,10 @@ def validate(story: dict, cfg: dict) -> list[str]:
     pace = wps(cfg)
     words = spoken_words(story)
     secs = words / pace
-    if secs < float(st.get("min_seconds", 35)):
+    if not practice and secs < float(st.get("min_seconds", 35)):
         probs.append(f"story too short ({words} words, about {secs:.0f}s); add warmth and detail to reach "
                      f"{round(float(st.get('target_seconds', 55)) * pace)} words")
-    if secs > float(st.get("max_seconds", 80)):
+    if not practice and secs > float(st.get("max_seconds", 80)):
         probs.append(f"story too long ({words} words, about {secs:.0f}s); cut to about "
                      f"{round(float(st.get('target_seconds', 55)) * pace)} words")
     for k, s in enumerate(scenes, 1):
@@ -341,10 +401,14 @@ def validate(story: dict, cfg: dict) -> list[str]:
     if scenes:
         if len(_words(scenes[0].get("line"))) > 9:
             probs.append("the hook (scene 1) must be 8 words or fewer")
-        if not any(s.get("interaction") for s in scenes):
+        if quiz_on(cfg) and not any(s.get("interaction") for s in scenes):
             probs.append("add an interaction in the 'ask' scene (guess, count, repeat, choose, find or sound)")
-        if not any("सीख" in (s.get("line") or "") for s in scenes) and not story.get("moral"):
+        if lesson_line_on(cfg) and not any("सीख" in (s.get("line") or "") for s in scenes) and not story.get("moral"):
             probs.append("add the lesson: one short line starting with 'सीख:'")
+        if not lesson_line_on(cfg) and any("सीख" in (s.get("line") or "") for s in scenes):
+            probs.append("do not say 'सीख:'; let the hero's feeling or action in the 'heart' scene show the lesson")
+        if not quiz_on(cfg) and not any(s.get("beat") in ("turn", "twist") for s in scenes):
+            probs.append("add a 'turn' scene in the middle where things get worse or a surprise appears")
         if not re.search(r"[?？]", scenes[-1].get("line", "")):
             probs.append("end with a cheerful question to the child (the goodbye line ends with ?)")
     for s in scenes:
@@ -411,7 +475,8 @@ def write(cfg: dict, idea: dict, cast_library: list[dict], log=print) -> dict:
     """Write, check, and rewrite up to max_revisions times. Returns the best version with its checks."""
     from .. import llm
     if "mock" in cfg.get("llm", {}).get("order", []):
-        story = normalise(mock_story(idea, cast_library))
+        story = apply_settings(normalise(mock_story(idea, cast_library)), cfg)
+        story["practice"] = True
         return {**story, "checks": {"rules": validate(story, cfg), "critic": {"score": 8.6, "by": "mock"},
                                     "rounds": 1}}
     sys_p = system_prompt(cfg)
@@ -421,7 +486,7 @@ def write(cfg: dict, idea: dict, cast_library: list[dict], log=print) -> dict:
         log(f"Writing the kids story (version {r + 1})...")
         data, _, label = llm.generate(cfg, sys_p, user_prompt(idea, cast_library, cfg, feedback, prev),
                                       want_json=True, log=log, role="write")
-        story = normalise(data)
+        story = apply_settings(normalise(data), cfg)
         probs = validate(story, cfg)
         crit = critique(cfg, story, log) if not any(p.startswith("SAFETY") for p in probs) else {"score": 0, "problems": []}
         key = _rank(probs, crit)

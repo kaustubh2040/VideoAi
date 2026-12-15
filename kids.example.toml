@@ -1,26 +1,36 @@
-# Kids section settings (Local Shorts Studio v4.5).
+# Kids section settings (Local Shorts Studio v4.8).
 # The Kids section is completely separate from the history channel: its own settings (this file, or a copy
 # named kids/config.toml), its own topics (kids/topics.txt), its own history, output folder and YouTube channel.
 # It uses the same API keys in .env, so Gemini, Groq, edge voices and Cloudflare work exactly as for history.
 
 [channel]
-niche = "Lovely, simple Hindi stories for kids aged 3 to 12: animal fables, clever kids, little adventures, good habits"
+niche = "Gripping, original Hindi adventure stories for kids aged 3 to 12 that grown-ups enjoy too: brave little heroes, mysteries, magic and journeys"
 language = "Hindi"
 audience = "Children aged 3 to 12 watching with parents; simple spoken Hindi, warm and playful"
 age_band = "4-8"            # 3-5 (toddlers: very simple words, repetition) | 4-8 (default) | 7-12 (riddles, clever twists)
 # Story formats rotate so videos never look like one template (YouTube does not monetise template content)
-formats = ["fable", "clever", "adventure", "why", "habit", "bedtime"]
+formats = ["adventure", "mystery", "magic", "journey", "clever", "fable"]
+# also available: "why" (a nature fact), "habit" (a good habit), "bedtime" (calm and sleepy)
 
 [story]
-target_seconds = 55         # spoken story length; Shorts may be up to 3 minutes, kids stories work best at 45-70 s
-min_seconds = 35
-max_seconds = 80
-scenes = 10                 # 9-12 scenes; each scene is one short spoken line
+target_seconds = 67         # spoken story length: 60-75 s (v4.8)
+min_seconds = 58
+max_seconds = 78
+scenes = 12                 # 11-14 scenes; each scene is one short spoken line
+quiz = false                # true = stop and ask the child a question (with a 3-2-1 timer); false = pure story
+lesson_line = false         # true = a "सीख:" line near the end; false = the lesson is felt, never preached
 words_per_second = 1.9      # slower than history (2.4): small children need time to follow
 max_revisions = 2           # editor rewrites at most twice
 min_score = 7.5
 
 [voices]
+# v4.8: one natural storyteller (Gemini TTS, about 10 free stories a day) tells the whole story like a real person.
+# When Gemini is not available (no key, or today's free use is spent), every character speaks with its own
+# edge-tts voice below (free, unlimited). engine = "edge" always uses the edge voices.
+engine = "gemini"
+storyteller = "Sulafat"     # warm female storyteller; try Achernar (soft), Vindemiatrix (gentle), Aoede, or Charon (male)
+gemini_model = "gemini-3.8-flash-tts"
+# storyteller_style = "..."   # optional: your own direction for the storyteller
 # edge-tts neural voices (free, unlimited). Every character gets a voice from these presets.
 narrator = { voice = "hi-IN-SwaraNeural", rate = "-6%", pitch = "+0Hz" }
 child = { voice = "hi-IN-SwaraNeural", rate = "+4%", pitch = "+40Hz" }

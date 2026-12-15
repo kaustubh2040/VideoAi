@@ -13,7 +13,7 @@ from studio.kids import config as kc
 
 
 def _cfg(band):
-    return kc.load({**load_config(), "_kids_overrides": {"age_band": band}})
+    return kc.classic(kc.load({**load_config(), "_kids_overrides": {"age_band": band}}))
 
 
 @pytest.mark.parametrize("i", range(len(samples.SAMPLES)))

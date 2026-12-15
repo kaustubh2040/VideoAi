@@ -1,4 +1,4 @@
-# Kids stories section (v4.6)
+# Kids stories section (v4.8)
 
 A second, fully separate studio inside Local Shorts Studio for **animated Hindi story Shorts for children aged 3
 to 12**. Pick **🧸 Kids stories** in the sidebar and the whole dashboard switches to it; pick **📜 History shorts**
@@ -115,6 +115,28 @@ before the pause; the hero was a practice drawing with no arms; and the place lo
   video, checks), and the log prints each one, so a slow PC shows which step to speed up. A full practice video
   (no AI or picture calls) took 1.2 minutes on a 4-core cloud computer.
 - Bigger title and answer-option text for phones.
+
+## New in v4.8: a real storyteller, gripping stories, nothing overlapping
+
+From the review of the Nilu and swan video:
+
+- **Voice.** The whole story is now read by one warm Hindi storyteller (Gemini voice `Sulafat`), the way a
+  young aunt tells a story at night: slower before a surprise, a small lift in action, a slightly different voice
+  for each character. It is one recording, so the flow feels like a real person. The free Gemini voice allows
+  about 10 recordings a day; after that, or without a Gemini key, the studio uses the edge voices as before.
+  Change it under `[voices]`: `engine = "gemini"` or `"edge"`, `storyteller = "Sulafat"` (or Achernar, Aoede,
+  Kore, Vindemiatrix).
+- **Stories.** No quiz, no question pause and no "सीख:" line by default (`quiz = false`, `lesson_line = false`
+  under `[story]`; set them to `true` to bring them back). Stories run 60-75 seconds in 12 scenes and need a
+  turn or twist in the middle. New kinds: mystery, magic and journey, besides adventure, clever and fable, with
+  20 new original ideas set in Ladakh, the Thar desert, the Sundarbans, Kerala backwaters, Mumbai, Japan, the
+  North Pole, space and more. The writer is told to make each story original and good enough that a
+  22-year-old would enjoy it too.
+- **Nothing overlaps.** A close or medium shot never cuts a character in half at the edge: the camera moves to
+  the nearest clean position, or steps back to a wider shot. Head effects (ideas, hearts) go above the head
+  only when there is room under the caption, otherwise beside it. Confetti, rain, star bursts and other
+  screen-wide effects are drawn only below the caption and title. Clouds and rain never sit on a face.
+- **Judge.** Without a quiz, the judge checks that a surprise lands between 30 and 80 percent of the video.
 
 ## Will kids Shorts make money?
 

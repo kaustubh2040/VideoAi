@@ -20,6 +20,10 @@ FORMATS = {
     "why": "a playful 'why does it happen?' story that explains one simple nature fact",
     "habit": "a funny story that makes a good habit (brushing, sharing, sleeping on time) feel exciting",
     "bedtime": "a calm, cosy bedtime story with soft words and a sleepy ending",
+    # v4.8: gripping story formats (no study content), told so a grown-up watching enjoys it too
+    "mystery": "a gentle mystery: something strange or missing, three clues the child can spot, a clever surprise answer",
+    "magic": "a magic object or wish with one funny rule, the rule causes trouble, the hero outsmarts it",
+    "journey": "a brave journey through two or three very different places, one challenge in each, home at the end",
 }
 
 BANK = [
@@ -62,6 +66,27 @@ BANK = [
     ("मोर क्यों नाचता है?", "why", "original", "the peacock dances when rain clouds come"),
     ("जुगनू की नन्ही रोशनी", "bedtime", "original", "a firefly learns a small light can guide friends home"),
     ("मछली रानी का जन्मदिन", "adventure", "original", "underwater friends plan a surprise party"),
+    # v4.8: original adventures from many different places (India and the whole world)
+    ("बर्फ़ीले पहाड़ पर नन्हा याक और खोई घंटी", "journey", "original", "Ladakh snow; the yak follows echoes and finds the bell by listening"),
+    ("रेगिस्तान का ऊँट और रात के तारे", "journey", "original", "Thar desert; the little camel finds the way home by reading the stars"),
+    ("सुंदरबन की नाव और चुपके से आया बाघ", "adventure", "original", "mangrove river; the children stay calm, row quietly and the tiger simply walks away"),
+    ("केरल की बैकवॉटर नाव रेस", "adventure", "original", "a tiny boat team wins by rowing together in rhythm, not by being strongest"),
+    ("मुंबई की लोकल में भूली हुई टोपी", "mystery", "original", "a girl follows three clues across a busy station to return a stranger's cap"),
+    ("जंगल का गायब संदूक", "mystery", "original", "footprints, a feather and crumbs lead to a squirrel who was only keeping it safe"),
+    ("चाँद पर पहुँचा कागज़ का रॉकेट", "magic", "original", "a paper rocket flies only when its maker is brave enough to say sorry"),
+    ("जादुई पेंसिल जो सच बना देती थी", "magic", "original", "whatever the boy draws comes alive, so he must draw carefully and fix his mistake"),
+    ("समुद्र के नीचे चमकती चाबी", "adventure", "original", "a little diver crab and a turtle open an old coral gate to free the fish"),
+    ("बादलों के महल की सीढ़ी", "magic", "original", "a girl climbs a rainbow ladder; it holds only while she keeps her promise"),
+    ("पुराने किले का भूलभुलैया", "mystery", "original", "two friends use chalk marks to escape a maze in an old fort, no ghosts"),
+    ("अफ़्रीका के घास के मैदान में पानी की खोज", "journey", "original", "a baby elephant remembers grandma's song that points to hidden water"),
+    ("जापान के बाँस के जंगल का नन्हा पांडा", "adventure", "original", "the panda follows a lost kite through bamboo and makes a new friend"),
+    ("उत्तरी ध्रुव पर पेंगुइन की चिट्ठी", "journey", "original", "a penguin carries a letter across ice, helped by a seal and the northern lights"),
+    ("गाँव के मेले में गायब हुई कठपुतली", "mystery", "original", "a puppet goes missing; the clue is a tiny bell; a monkey borrowed it to dance"),
+    ("जादुई छाता जो उड़ा ले गया", "magic", "original", "an umbrella flies in the wind; the girl steers it by thinking calmly"),
+    ("ज्वालामुखी द्वीप का छोटा कछुआ", "adventure", "original", "a baby turtle and a parrot guide everyone to the safe side of the island"),
+    ("पहाड़ी ट्रेन और टूटा हुआ पुल", "adventure", "original", "a goat and a boy warn the toy-like hill train in time with a red scarf"),
+    ("अंतरिक्ष की नन्ही रोबोट दोस्त", "magic", "original", "a small robot on a space station learns to laugh by helping a sad astronaut"),
+    ("रात का संग्रहालय और जागते खिलौने", "mystery", "original", "museum toys solve who moved the golden peacock; it was the moonlight"),
 ]
 
 
@@ -138,8 +163,10 @@ def _rotate(allowed: list[str]) -> str:
 
 
 IDEA_SYS = ("You suggest ORIGINAL short story ideas for a Hindi YouTube channel for children aged 3 to 12. "
-            "Ideas must be kind, safe, funny or wonder-filled, never scary, and never use well-known cartoon "
-            "characters. Answer JSON: {\"ideas\": [{\"topic\": \"Hindi title\", \"format\": \"one of the formats\", "
+            "Ideas must be gripping and surprising (adventure, mystery, magic, journeys) so a child watches to the "
+            "end and a grown-up enjoys it too, set in very different places (mountains, deserts, seas, cities, "
+            "villages, space, other countries). Kind and safe, never truly scary, no study lessons or quizzes, and "
+            "never well-known cartoon characters. Answer JSON: {\"ideas\": [{\"topic\": \"Hindi title\", \"format\": \"one of the formats\", "
             "\"note\": \"one line on the gentle lesson\"}]}")
 
 

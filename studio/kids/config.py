@@ -44,8 +44,19 @@ def load(base: dict | None = None) -> dict:
     over = base.get("_kids_overrides") or {}
     if over.get("age_band") in ("3-5", "4-8", "7-12"):
         cfg["channel"]["age_band"] = over["age_band"]
-    if over.get("format") in ("fable", "clever", "adventure", "why", "habit", "bedtime"):
+    if over.get("format") in ("fable", "clever", "adventure", "why", "habit", "bedtime", "mystery", "magic", "journey"):
         cfg["channel"]["formats"] = [over["format"]]
     for p in (OUTPUT, DATA, CAST):
         p.mkdir(parents=True, exist_ok=True)
     return cfg
+
+
+# v4.7 style: a quiz question with a pause, a "सीख:" line, 10 scenes of 35-80 s. Pure stories are the default now.
+CLASSIC = {"quiz": True, "lesson_line": True, "scenes": 10, "target_seconds": 55, "min_seconds": 35, "max_seconds": 80}
+
+
+def classic(cfg: dict) -> dict:
+    """The same settings with the v4.7 quiz-and-lesson story shape (kids/config.toml can set the same keys)."""
+    out = copy.deepcopy(cfg)
+    out.setdefault("story", {}).update(CLASSIC)
+    return out

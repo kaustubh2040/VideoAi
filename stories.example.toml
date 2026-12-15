@@ -1,0 +1,57 @@
+# Young adult stories section (Local Shorts Studio v4.8): gripping, original Hindi stories for viewers aged
+# about 18 to 24. Completely separate from the history and kids sections: its own settings (this file, or a
+# copy named stories/config.toml), ideas (stories/topics.txt), history, output folder and YouTube channel.
+# It uses the same API keys in .env (Gemini, Groq, Cloudflare).
+
+[channel]
+niche = "Original, gripping Hindi short stories for young adults: adventure, mystery, survival, sci-fi and twists"
+language = "Hindi"
+audience = "Young men and women aged 18 to 24 in India; natural spoken Hindi with the few English words they use daily"
+# Genres rotate so videos never look like one template (YouTube does not pay for mass-produced, repetitive videos)
+genres = ["adventure", "mystery", "survival", "thriller", "sci-fi", "folklore", "heist", "emotional"]
+
+[story]
+target_seconds = 68         # spoken length; 60 to 75 seconds
+min_seconds = 58
+max_seconds = 78
+scenes = 10                 # 9 to 12 scenes; one picture and one or two spoken lines each
+words_per_second = 2.35     # a calm, gripping storyteller pace
+max_revisions = 2           # the editor rewrites at most twice
+min_score = 8.0
+
+[voice]
+# One natural storyteller for the whole story: Gemini TTS (about 10 free stories a day).
+# When Gemini is not available, the edge voice below reads it (free, unlimited).
+engine = "gemini"
+storyteller = "Charon"      # deep, calm male; try Algieba (smooth male), Sulafat (warm female), Kore (firm female)
+gemini_model = "gemini-3.8-flash-tts"
+# storyteller_style = "..."   # optional: your own direction for the storyteller
+edge_voice = "hi-IN-MadhurNeural"
+edge_rate = "+2%"
+edge_pitch = "-2Hz"
+
+[pictures]
+style = "cinematic photorealistic film still, natural skin texture, dramatic natural lighting, 35mm lens, shallow depth of field, rich colour grade"
+width = 768                 # 9:16 pictures, about 156 Cloudflare credits each; a video uses about 10
+height = 1344
+
+[render]
+fps = 30
+width = 1080
+height = 1920
+crf = 19
+caption_font = "Nirmala UI"
+caption_size = 78
+caption_y = 0.66            # captions sit below the middle; pictures keep faces in the upper half
+music_volume = 0.12
+shot_seconds = 3.6          # a scene longer than this gets a second, closer camera angle
+
+[youtube]
+# Not a children's channel: these stories are made for adults, so uploads are NOT marked "made for kids".
+made_for_kids = false
+category_id = "24"          # Entertainment
+contains_synthetic_media = true   # realistic AI pictures must be disclosed on YouTube
+playlist_title = ""
+
+[llm]
+# empty = use the same order and models as the history channel (config.toml)

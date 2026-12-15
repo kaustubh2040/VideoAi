@@ -1,5 +1,6 @@
-"""Voices for kids' stories: every character speaks with its own edge-tts voice (free, unlimited), a warm
-storyteller narrates, and question scenes leave the child time to answer before the answer is said."""
+"""Voices for kids' stories. v4.8: one natural Gemini storyteller tells the whole story (about 10 free a day);
+when it is not available every character speaks with its own edge-tts voice (free, unlimited). When the quiz is
+on, question scenes leave the child time to answer before the answer is said."""
 from __future__ import annotations
 
 import json
@@ -67,13 +68,29 @@ def _concat(parts: list[Path], out: Path):
     lst.unlink(missing_ok=True)
 
 
+def _quiz_on(cfg: dict) -> bool:
+    return bool(cfg.get("story", {}).get("quiz", False))
+
+
 def scene_audio(cfg: dict, story: dict, k: int, scene: dict, folder: Path, mock: bool) -> dict:
-    """scene_XX.wav = lead-in + line + (thinking pause + answer) + gap. Returns timings."""
-    rc, band = cfg.get("render", {}), cfg.get("channel", {}).get("age_band", "4-8")
-    lead, gap = 0.18, float(rc.get("scene_gap", 0.28))
+    """scene_XX.wav = lead-in + line + (thinking pause + answer) + gap, each character with its own edge voice."""
+    band = cfg.get("channel", {}).get("age_band", "4-8")
     v = voice_for(cfg, story, scene["speaker"])
     line = tts.speak_scene(_tts_cfg(v, band), scene["line"], folder / f"line_{k:02d}.wav", mock=mock,
                            delivery=DELIVERY.get(scene.get("mood"), ""))
+    reveal = None
+    it = scene.get("interaction") or {}
+    if it.get("reveal") and _quiz_on(cfg):
+        nv = voice_for(cfg, story, "narrator")
+        reveal = tts.speak_scene(_tts_cfg(nv, band), it["reveal"], folder / f"reveal_{k:02d}.wav", mock=mock,
+                                 delivery="energetic")
+    return _build(cfg, k, scene, folder, line, reveal)
+
+
+def _build(cfg: dict, k: int, scene: dict, folder: Path, line: dict, reveal: dict | None) -> dict:
+    """Join one scene's recorded parts with its silences and return the timings the animation and captions use."""
+    rc = cfg.get("render", {})
+    lead, gap = 0.18, float(rc.get("scene_gap", 0.28))
     parts, t = [], 0.0
     sil_a = folder / f"sil_{k:02d}_a.wav"
     _silence(sil_a, lead)
@@ -84,21 +101,18 @@ def scene_audio(cfg: dict, story: dict, k: int, scene: dict, folder: Path, mock:
     t += line["duration"]
     info = {"line_start": lead, "line_end": t, "pause": None, "reveal": None}
     it = scene.get("interaction")
-    if it:
+    if it and _quiz_on(cfg):
         pause = float(rc.get("interaction_pause", 2.2)) + (0.6 if it["type"] in ("count", "repeat", "sound") else 0)
         sil_p = folder / f"sil_{k:02d}_p.wav"
         _silence(sil_p, pause)
         parts.append(sil_p)
         info["pause"] = [t, t + pause]
         t += pause
-        if it.get("reveal"):
-            nv = voice_for(cfg, story, "narrator")
-            rv = tts.speak_scene(_tts_cfg(nv, band), it["reveal"], folder / f"reveal_{k:02d}.wav", mock=mock,
-                                 delivery="energetic")
-            words += [{**w, "start": w["start"] + t, "end": w["end"] + t, "who": "narrator"} for w in rv["words"]]
-            parts.append(Path(rv["path"]))
-            info["reveal"] = [t, t + rv["duration"]]
-            t += rv["duration"]
+        if reveal:
+            words += [{**w, "start": w["start"] + t, "end": w["end"] + t, "who": "narrator"} for w in reveal["words"]]
+            parts.append(Path(reveal["path"]))
+            info["reveal"] = [t, t + reveal["duration"]]
+            t += reveal["duration"]
     sil_b = folder / f"sil_{k:02d}_b.wav"
     _silence(sil_b, gap)
     parts.append(sil_b)
@@ -110,17 +124,87 @@ def scene_audio(cfg: dict, story: dict, k: int, scene: dict, folder: Path, mock:
     return {"path": str(out), "duration": tts.probe_duration(out), "words": words, **info, "speaker": scene["speaker"]}
 
 
+# v4.8: one real storyteller for the whole story. edge-tts reads each line on its own, so a story sounded like
+# separate robot lines; Gemini TTS hears the whole story at once and tells it like a person, with breath,
+# feeling and small voice changes for each character.
+STORYTELLER_STYLE = (
+    "You are a much-loved Hindi storyteller, like a warm young aunt telling a story to children sitting around "
+    "her at night. Speak natural, everyday spoken Hindi exactly as a real person talks, never robotic, never "
+    "flat, never sing-song and never like a news reader. Smile while you speak. Let your voice live the story: "
+    "lower and slower when something is about to happen, a small excited lift in action, a soft breath before a "
+    "surprise, real joy at the happy ending. When a character speaks, change your voice a little for them, "
+    "the way a parent does (a tiny animal a bit higher and quicker, a big animal deeper and slower, an elder "
+    "gentle and slow), but stay the same storyteller. Questions to the child must sound truly curious. Do not "
+    "rush: leave a clear pause between lines.")
+
+
+def storyteller_cfg(cfg: dict) -> dict | None:
+    """Settings for tts.gemini_narration, or None when the edge voices are chosen."""
+    v = cfg.get("voices", {})
+    if str(v.get("engine", "edge")).lower() != "gemini":
+        return None
+    return {"channel": {"language": cfg.get("channel", {}).get("language", "Hindi")},
+            "voice": {"engine": "gemini", "gemini_tts_model": v.get("gemini_model", "gemini-3.8-flash-tts"),
+                      "gemini_tts_voice": v.get("storyteller", "Sulafat"),
+                      "gemini_tts_style": v.get("storyteller_style") or STORYTELLER_STYLE},
+            "render": {"scene_gap_seconds": 0.0}, "llm": cfg.get("llm", {})}
+
+
+def segments(cfg: dict, story: dict) -> list[dict]:
+    """What the storyteller reads, in order: every line, and the answer after a question when the quiz is on."""
+    segs = []
+    for k, s in enumerate(story["scenes"]):
+        mood = s.get("mood")
+        segs.append({"k": k, "part": "line", "narration": s["line"],
+                     "delivery": "dramatic" if mood in ("surprised", "brave") else ""})
+        it = s.get("interaction") or {}
+        if it.get("reveal") and _quiz_on(cfg):
+            segs.append({"k": k, "part": "reveal", "narration": it["reveal"], "delivery": "reveal"})
+    return segs
+
+
+def gemini_story(cfg: dict, story: dict, folder: Path, log=print) -> list[dict] | None:
+    """The whole story in one storyteller recording, cut back into scenes. None = use the edge voices."""
+    tc = storyteller_cfg(cfg)
+    if not tc:
+        return None
+    segs = segments(cfg, story)
+    work = folder / "storyteller"
+    (work / "audio").mkdir(parents=True, exist_ok=True)
+    res = tts.gemini_narration(tc, segs, work, log)
+    if not res or len(res) != len(segs):
+        return None
+    got: dict[tuple, dict] = {}
+    for sg, r in zip(segs, res):
+        got[(sg["k"], sg["part"])] = {"path": str(r["path"]), "duration": float(r["duration"]), "words": r["words"]}
+    return [_build(cfg, k, sc, folder, got[(k, "line")], got.get((k, "reveal")))
+            for k, sc in enumerate(story["scenes"])]
+
+
 def narrate(cfg: dict, story: dict, folder: Path, mock: bool = False, log=print) -> list[dict]:
     folder.mkdir(parents=True, exist_ok=True)
     cache = folder / "voices.json"
-    sig = json.dumps([[s["speaker"], s["line"], (s.get("interaction") or {}).get("reveal")] for s in story["scenes"]],
-                     ensure_ascii=False)
+    engine = "gemini" if storyteller_cfg(cfg) and not mock else "edge"
+    sig = json.dumps([engine, _quiz_on(cfg)] + [[s["speaker"], s["line"], (s.get("interaction") or {}).get("reveal")]
+                                                for s in story["scenes"]], ensure_ascii=False)
     if cache.exists():
         data = json.loads(cache.read_text(encoding="utf-8"))
         if data.get("sig") == sig and all(Path(x["path"]).exists() for x in data["scenes"]):
             return data["scenes"]
-    log("Recording the voices...")
-    with ThreadPoolExecutor(max_workers=4) as ex:
-        res = list(ex.map(lambda ks: scene_audio(cfg, story, ks[0], ks[1], folder, mock), enumerate(story["scenes"])))
+    res = None
+    if engine == "gemini":
+        log("Recording the storyteller (one natural voice for the whole story)...")
+        res = gemini_story(cfg, story, folder, log)
+        if res:
+            for r in res:
+                r["engine"] = "gemini"
+        else:
+            log("  · storyteller voice not available now, using a voice for each character instead")
+            sig = sig.replace('["gemini"', '["edge"', 1)
+    if not res:
+        log("Recording the voices...")
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            res = list(ex.map(lambda ks: scene_audio(cfg, story, ks[0], ks[1], folder, mock),
+                              enumerate(story["scenes"])))
     cache.write_text(json.dumps({"sig": sig, "scenes": res}, ensure_ascii=False), encoding="utf-8")
     return res

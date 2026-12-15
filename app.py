@@ -11,14 +11,18 @@ from studio.config import OUTPUT, ROOT, load_config
 
 st.set_page_config(page_title="Local Shorts Studio", page_icon="🎬", layout="wide")
 
-# v4.5: two separate sections. The kids section has its own settings, files and YouTube channel.
-SECTION = st.sidebar.radio("Section", ["📜 History shorts", "🧸 Kids stories"], key="studio_section")
+# v4.5: separate sections, each with its own settings, files and YouTube channel (v4.8: stories for 18-24).
+SECTION = st.sidebar.radio("Section", ["📜 History shorts", "🧸 Kids stories", "🎬 Stories 18-24"], key="studio_section")
 if SECTION == "🧸 Kids stories":
     from studio.kids import ui as kids_ui
     kids_ui.render(load_config())
     st.stop()
+if SECTION == "🎬 Stories 18-24":
+    from studio.stories import ui as stories_ui
+    stories_ui.render(load_config())
+    st.stop()
 st.title("🎬 Local Shorts Studio")
-st.caption("Shorts v4.6 · Kids stories section (sidebar) with a video judge and camera shots · never runs out of topics · viral story formats with loop endings · self-repair doctor · Wikipedia fact checks · daily AI budget · story-first scripts · 20 word-triggered effects · live editing with more cuts and push-ins · edit score · graphics kept off faces · topic edit styles · transitions with sound · maps, clocks & weather effects · evidence-checked facts · one real photo per video · one-click YouTube upload · YouTube-ready checks · timed explainer graphics")
+st.caption("Shorts v4.8 · Stories 18-24 and Kids stories sections (sidebar) with a natural storyteller voice · never runs out of topics · viral story formats with loop endings · self-repair doctor · Wikipedia fact checks · daily AI budget · story-first scripts · 20 word-triggered effects · live editing with more cuts and push-ins · edit score · graphics kept off faces · topic edit styles · transitions with sound · maps, clocks & weather effects · evidence-checked facts · one real photo per video · one-click YouTube upload · YouTube-ready checks · timed explainer graphics")
 
 cfg = load_config()
 tab_make, tab_visual, tab_living, tab_queue, tab_youtube, tab_polish, tab_setup = st.tabs([

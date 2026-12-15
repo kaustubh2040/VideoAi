@@ -104,24 +104,56 @@ def _shot_kind(sc: dict, prev: dict | None, k: int, lay: dict) -> str:
     return "wide" if k % 2 else "medium"
 
 
+def _half_cut(lay: dict, cx: float, z: float, W: int) -> list[str]:
+    """Characters that a framing would cut through at the left or right edge: more than a sliver of them is
+    outside the picture, but more than a sliver is still inside (a tiny edge cut reads as natural framing)."""
+    out = []
+    for cid, (x, _y, w, _h, _s) in lay.items():
+        l, r = (x - w * .42 - cx) * z + W / 2, (x + w * .42 - cx) * z + W / 2  # sprites have a little air at the sides
+        seen = max(0.0, min(r, W) - max(l, 0.0)) / max(1.0, r - l)
+        if .12 < seen < .9:
+            out.append(cid)
+    return out
+
+
+def _frame(kind: str, lay: dict, spk: str | None, W: int) -> float:
+    z = SHOTS[kind]
+    focus = lay[spk][0] if spk else (sum(v[0] for v in lay.values()) / len(lay) if lay else W / 2)
+    if kind == "medium" and len(lay) > 1:  # a medium shot frames the whole group, so nobody is cut in half
+        focus = sum(v[0] for v in lay.values()) / len(lay)
+    half = W / (2 * z)
+    room = BG_COVER * W / 2 - half - 24
+    return min(max(focus, W / 2 - room), W / 2 + room) if z > 1 else W / 2
+
+
 def plan_shots(scenes: list[dict], sprites: dict, W: int, H: int) -> list[dict]:
     """One framing per scene, chosen from the story alone so any story gets variety (wide, medium, close),
-    never the same tight shot twice in a row. Overlays use the same plan, so they stay on the characters."""
+    never the same tight shot twice in a row. Overlays use the same plan, so they stay on the characters.
+    v4.8: a framing never cuts a character in half at the edge (the swan close-up cut Nilu in two): the camera
+    then frames everyone, or steps back to a wider shot."""
     out: list[dict] = []
     for k, sc in enumerate(scenes):
         lay = layout(sc, sprites, W, H)
         kind = _shot_kind(sc, scenes[k - 1] if k else None, k, lay)
         if out and kind != "wide" and out[-1]["kind"] == kind:
             kind = "medium" if kind == "close" else "wide"
-        z = SHOTS[kind]
         spk = sc["speaker"] if sc["speaker"] in lay else None
-        focus = lay[spk][0] if spk else (sum(v[0] for v in lay.values()) / len(lay) if lay else W / 2)
-        if kind == "medium" and len(lay) > 1:  # a medium shot frames the whole group, so nobody is cut in half
-            focus = sum(v[0] for v in lay.values()) / len(lay)
-        half = W / (2 * z)
-        room = BG_COVER * W / 2 - half - 24
-        cx = min(max(focus, W / 2 - room), W / 2 + room) if z > 1 else W / 2
-        out.append({"kind": kind, "zoom": z, "cx": cx})
+        cx = _frame(kind, lay, spk, W)
+        while kind != "wide":
+            z = SHOTS[kind] * 1.07  # the camera pushes in a little during the scene
+            fx = lay[spk][0] if spk else cx
+            room = BG_COVER * W / 2 - W / (2 * SHOTS[kind]) - 24
+            clean = lambda c: not (_half_cut(lay, c, z, W) or _half_cut(lay, c + (fx - c) * .2, z, W))  # noqa: E731
+            # the nearest camera position to the ideal one where nobody is cut in half (the speaker stays in)
+            options = sorted((W / 2 - room + i * (2 * room) / 40 for i in range(41)), key=lambda c: abs(c - cx))
+            best = next((c for c in [cx] + options if clean(c)
+                         and (not spk or abs(lay[spk][0] - c) * z <= W / 2 - 40)), None)
+            if best is not None:
+                cx = best
+                break
+            kind = "medium" if kind == "close" else "wide"
+            cx = _frame(kind, lay, spk, W)
+        out.append({"kind": kind, "zoom": SHOTS[kind], "cx": cx})
     return out
 
 

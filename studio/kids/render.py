@@ -43,6 +43,28 @@ def _answer_index(it: dict) -> int:
 
 
 # ---------------------------------------------------------------- captions and overlays
+FX_R = 95  # rough radius of a head or body effect (bulb, hearts, sparkles) at 1080 wide
+
+
+def fx_spot(place: str, box, W: int, H: int, z: float, top: float) -> tuple[float, float]:
+    """v4.8: where a head or body effect goes so it never covers the caption, the title or the face.
+    box = (x, feet_y, width, height) on screen; top = the lowest y used by captions and titles above.
+    Above the head when there is room; otherwise beside the head, on the side with more room."""
+    x, feet, w, h = box
+    r = FX_R * z
+    head = feet - h
+    lo, hi = r + 10 * z, W - r - 10 * z
+    side = 1 if x < W / 2 else -1
+    if place == "head":
+        y = head - r * .55
+        if y - r >= top:
+            return min(max(x, lo), hi), y
+        return min(max(x + side * (w * .42 + r * .7), lo), hi), max(top + r, head + r * .9)
+    # body effects sit low on the body, under the face, and beside a big character
+    y = max(top + r, feet - h * .32)
+    return min(max(x + side * w * .18, lo), hi), y
+
+
 def split_at_pause(words: list[dict], pause) -> list[list[dict]]:
     """Words before the child's thinking pause and words after it (times are relative to the scene)."""
     if not pause:
@@ -160,9 +182,32 @@ def build_ass(story: dict, voice: list[dict], times: list, sprites: dict, rc: di
             end = min(t1 - .05, start + (3.2 if a_.place in ("sky", "full") else 2.4))
             if pause and a_.place in ("card",):
                 continue
-            x, y = {"head": (hx, hy - 30 * z), "speaker": (bx, by_), "sky": (W * random.Random(k).uniform(.3, .7), H * SKY_Y),
-                    "ground": (W / 2, min(H * .9, floor_y + H * .065)), "feet": (bx + 190 * z if bx < W * .6 else bx - 190 * z, floor_y), "card": (W / 2, H * .30), "full": (W / 2, H / 2)}.get(a_.place, (W / 2, H / 2))
-            if A.draw(B, fid, start, end, x, y, k * 10 + n):
+            top = H * CAPTION_Y + 80 * z
+            if k == 0:
+                top = max(top, H * .30 + 80 * z)  # the title ribbon
+            if pause:
+                top = max(top, H * .37 + 80 * z)  # the quiz card and the answer caption under it
+            spot = None
+            if who and a_.place in ("head", "speaker"):
+                spot = fx_spot(a_.place, (lay[who][0], lay[who][1], lay[who][2], lay[who][3]), W, H, z, top)
+            elif a_.place in ("head", "speaker"):
+                spot = (W / 2, max(top + FX_R * z, H * .5))
+            if a_.place == "sky":  # v4.8: a cloud or rain effect never sits on a character's head
+                heads = [(v[0], v[1] - v[3], v[2]) for v in lay.values() if v[1] - v[3] < H * SKY_Y + 2.2 * FX_R * z]
+                free = [c for c in (W * random.Random(k).uniform(.3, .7), W * .2, W * .8)
+                        if all(abs(c - hx_) > hw_ * .45 + 1.6 * FX_R * z for hx_, _hy, hw_ in heads)]
+                if not free:
+                    continue
+                sky_x = free[0]
+            else:
+                sky_x = W / 2
+            x, y = {"head": spot, "speaker": spot, "sky": (sky_x, H * SKY_Y),
+                    "ground": (W / 2, min(H * .9, floor_y + H * .065)), "feet": (bx + 190 * z if bx < W * .6 else bx - 190 * z, floor_y), "card": (W / 2, max(H * .30, top + 150 * z)), "full": (W / 2, H / 2)}.get(a_.place, (W / 2, H / 2))
+            # v4.8: confetti, rain, star bursts and the like never fall across the caption or the title
+            B.clip_top = top - 40 * z if a_.place in ("full", "sky", "card") else 0.0
+            drawn = A.draw(B, fid, start, end, x, y, k * 10 + n)
+            B.clip_top = 0.0
+            if drawn:
                 used.append(fid)
                 cue(start, a_.sound, .55 if a_.kind in ("nature",) else .7)
         # quiz moments

@@ -73,9 +73,13 @@ def qa(video: Path, story: dict, cfg: dict, voice: list[dict], stats: dict, cast
     rules = writer.validate(story, cfg)
     add("story rules and safety", not rules, "; ".join(rules[:4]) or "all passed")
     add("kids safety words", not safety.all_problems(story), "; ".join(safety.all_problems(story)[:3]) or "clean")
-    pauses = render.interaction_seconds(voice)
-    add("child gets a turn to answer", pauses > 0, f"{pauses:.1f} s of thinking time")
-    add("a lesson (सीख)", bool(story.get("moral")), story.get("moral", "")[:60])
+    if writer.quiz_on(cfg):
+        pauses = render.interaction_seconds(voice)
+        add("child gets a turn to answer", pauses > 0, f"{pauses:.1f} s of thinking time")
+    add("a lesson the story shows", bool(story.get("moral")), story.get("moral", "")[:60])
+    eng = sorted({v.get("engine", "edge") for v in voice})
+    add("natural storyteller voice", eng == ["gemini"], "one Gemini storyteller" if eng == ["gemini"]
+        else "edge voices (Gemini storyteller not available today)", hard=False)
     add("cartoon assets used", len(stats.get("assets_used", [])) >= 3, f"{len(stats.get('assets_used', []))}: "
         + ", ".join(stats.get("assets_used", [])[:12]))
     bad = [f"{k}: {'; '.join(v['problems'])}" for k, v in cast.items() if v.get("problems")]

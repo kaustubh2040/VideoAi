@@ -1,7 +1,16 @@
-# Local Shorts Studio v4.6
+# Local Shorts Studio v4.8
 
 Makes finished, upload-ready YouTube Shorts (Hindi history / mysteries by default) on your own Windows PC,
 using free AI services: research, fact-checked script, images, narration, motion, captions, music and QA.
+
+**New in v4.8: Stories 18-24** ([guide](docs/STORIES_SECTION.md)): a third section in the sidebar,
+**🎬 Stories 18-24**, for original 60-75 second Hindi adventure, mystery, survival, thriller, sci-fi, folklore,
+heist and emotional stories with cinematic pictures and one deep, natural storyteller voice. It has its own
+settings (`stories.example.toml`), videos (`stories/output`) and YouTube channel; uploads are never marked Made
+for Kids and always say the pictures and voice are made with AI. **Kids stories** now use one warm storyteller
+voice instead of flat separate voices, have no quiz or study lines by default, run 60-75 seconds with gripping
+adventure, mystery, magic and journey stories from many places, and never cut a character in half or let an
+effect cover the caption.
 
 **New in v4.6: kids videos tested end to end**: eight very different test stories, a video judge that scores
 every kids video out of 100 with a fix for each miss, wide, medium and close camera shots, things to count on

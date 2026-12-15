@@ -26,7 +26,7 @@ def kids_dirs(tmp_path, monkeypatch):
 def _cfg(kids_dirs=None, band="4-8"):
     base = load_config()
     base = {**base, "_kids_overrides": {"age_band": band}}
-    return kc.load(base)
+    return kc.classic(kc.load(base))  # these tests cover the quiz-and-lesson shape
 
 
 def test_59_assets_in_six_groups():

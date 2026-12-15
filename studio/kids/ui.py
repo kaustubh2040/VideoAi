@@ -220,8 +220,8 @@ def tab_setup(cfg: dict):
 
 def render(base_cfg: dict):
     st.title("🧸 Kids Stories Studio")
-    st.caption("v4.6 · simple Hindi stories for ages 3-12 · animated cartoon characters · questions kids answer · "
-               "59 cartoon effects · a video judge · its own channel, settings and files (the history section is not touched)")
+    st.caption("v4.8 · gripping original Hindi adventures for ages 3-12 · one natural storyteller voice · animated "
+               "cartoon characters · 59 cartoon effects · a video judge · its own channel, settings and files")
     cfg = kc.load(base_cfg)
     t1, t2, t3, t4 = st.tabs(["1 · Make a story", "2 · Review & upload", "3 · Characters & effects",
                               "4 · Kids channel & setup"])

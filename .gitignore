@@ -20,3 +20,8 @@ kids/config.toml
 kids/output/
 kids/data/
 kids/cast/
+
+# Young adult stories section (v4.8)
+stories/config.toml
+stories/output/
+stories/data/

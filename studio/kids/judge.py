@@ -115,10 +115,18 @@ def judge(video: Path, story: dict, voice: list[dict], times: list[tuple], stats
     item("cartoon effects support the story", effects >= 5 and events / max(dur, 1) >= 0.25, 8,
          f"{effects} kinds, {events} moments in {dur:.0f} s", "add an effect on key words (surprise, idea, joy)")
     pause = sum(v["pause"][1] - v["pause"][0] for v in voice if v.get("pause"))
-    item("the child gets a turn", 1.5 <= pause <= 6, 8, f"{pause:.1f} s of thinking time", "add one question with a short pause")
+    if any(s_.get("interaction") for s_ in story.get("scenes", [])) and pause:
+        item("the child gets a turn", 1.5 <= pause <= 6, 8, f"{pause:.1f} s of thinking time", "add one question with a short pause")
+    else:  # v4.8: no quiz; a surprise in the middle is what keeps a child watching to the end
+        bts = [s_.get("beat") for s_ in story.get("scenes", [])]
+        k_ = next((i for i, b_ in enumerate(bts) if b_ in ("turn", "twist")), None)
+        at = times[k_][0] / max(dur, 1) if k_ is not None and k_ < len(times) else None
+        item("a surprise keeps them watching", at is not None and .3 <= at <= .8, 8,
+             f"the turn comes at {at:.0%} of the video" if at is not None else "no turn or twist scene",
+             "put a surprise (things get worse, or a new helper) in the middle of the story")
     item("no dead air", _dead_air(voice) <= 1.2, 6, f"longest quiet moment {_dead_air(voice)} s",
          "trim silences between lines")
-    item("length kids finish", 25 <= dur <= 75, 8, f"{dur:.0f} s", "aim for 35-60 seconds")
+    item("length kids finish", 25 <= dur <= 80, 8, f"{dur:.0f} s", "aim for 60-75 seconds")
     item("different from the last videos", var["same_format_as_last_2"] < 2 and var["same_places_in_last_3"] < 3
          and var["same_question_type_as_last_2"] < 2, 6,
          f"format repeats {var['same_format_as_last_2']}/2, places repeat {var['same_places_in_last_3']}/3",
