@@ -97,6 +97,14 @@ target_seconds = 36                    # v4.4: 30-40 s is where Shorts keep view
 fact_check_rounds = 3
 wikipedia_fallback = true              # v4.4: Gemini search busy or used up -> research and fact check from Wikipedia (free)
 
+[script]
+# v4.9: one continuous, cinematic story in simple Hindi, 50-60 seconds. These override [quality] and [images].
+target_seconds = 55
+min_seconds = 45
+max_seconds = 62
+scenes = 12                            # one picture each; longer scenes get extra camera cuts
+smooth = true                          # a last read-aloud pass so every line follows the one before
+
 [audio]
 master_voice = true                    # EQ, de-esser and compression for a broadcast narration sound
 opening_hit = true                     # low cinematic hit under the hook (synthesised, licence-free)

@@ -1,7 +1,12 @@
-# Local Shorts Studio v4.8
+# Local Shorts Studio v4.9
 
 Makes finished, upload-ready YouTube Shorts (Hindi history / mysteries by default) on your own Windows PC,
 using free AI services: research, fact-checked script, images, narration, motion, captions, music and QA.
+
+**New in v4.9: history scripts that flow** ([notes](docs/RELEASE_v4.9.md)): history Shorts now run 50-60
+seconds and are told as one continuous, cinematic story in time order, in simple Hindi, with no source sentence
+in the middle of the action, no moral the story did not earn and a real ending. A flow score, rule checks and a
+last read-aloud pass keep every line following the one before. Pictures and sound are unchanged.
 
 **New in v4.8: Stories 18-24** ([guide](docs/STORIES_SECTION.md)): a third section in the sidebar,
 **🎬 Stories 18-24**, for original 60-75 second Hindi adventure, mystery, survival, thriller, sci-fi, folklore,

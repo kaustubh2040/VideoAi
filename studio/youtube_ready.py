@@ -21,11 +21,11 @@ YOUTUBE-READY RULES (monetisation, retention, originality):
 - Retention beats: scene 1 states the specific surprising claim; by scene 2-3 open a question the viewer needs
   answered (the open loop); around the middle the story really turns (something happens that changes what we
   thought; never announce a twist with a stock line such as 'असली कहानी यहाँ से शुरू होती है' and then move on);
-  pay off the hook near the end; the last line either flows back into the first line (so a replay feels seamless)
-  or asks one specific question for comments.
+  pay off the hook near the end; the last line closes the story (what finally happened or what it changed); it may
+  echo a word of the hook when that sounds natural.
 - Value: write "takeaway", the channel's own one-line insight (why this still matters, or what most people get
-  wrong), and SPEAK it word for word as one scene's narration near the end, in the narrator's own simple words
-  as the story's last beat, never as a lecture or a moral.
+  wrong). Speak it only when it is the natural last beat of this story, in the narrator's own simple words, never
+  as a lecture or a moral; otherwise it goes in the description.
 - Titles: give "title_options", three different honest titles under 60 characters (a question, a bold specific
   claim, a name + stakes). Each must be fully paid off by the video. No ALL CAPS, no emoji spam, no profanity,
   no 'SHOCKING'/'you won't believe'.
@@ -41,8 +41,8 @@ YOUTUBE-READY RULES (monetisation, retention, originality):
   cut it. Use the currency, units and titles of that period and place (Vijayanagara: वराह/हूण/पगोडा, not टका).
   Evidence is a safety net, not a reason to pack the script with figures: keep at most 3 numbers in the whole video.
 - v4.0 NAME THE WITNESS: when the notes name an eyewitness, inscription or chronicle (e.g. Domingo Paes, 1520),
-  say it once in the narration ('पुर्तगाली यात्री डोमिंगो पेस के मुताबिक...'): it is our proof and a reason to trust
-  the channel. 'A day in the life' / daily routine / '24 hours' stories are allowed ONLY when such a first-hand
+  name it once, woven into a story sentence ('पुर्तगाली यात्री डोमिंगो पेस ने देखा कि...'), never as a separate
+  sentence that stops the story; or put it in an info_card and the description. 'A day in the life' / daily routine / '24 hours' stories are allowed ONLY when such a first-hand
   account exists, and must follow it; never fill a timetable with guessed hours.
 - v4.0 FOLKLORE: figures known mostly from folk tales (e.g. तेनाली राम) are framed as such in the same sentence
   ('किस्सों वाले तेनाली राम', 'कहा जाता है').
@@ -225,10 +225,13 @@ def takeaway_spoken(plan: dict) -> bool:
 
 
 def loop_or_question_ending(plan: dict) -> bool:
+    """v4.9: an ending that closes the story counts as much as a loop or a question: a full sentence that ends
+    the story, not a half line."""
     scenes = plan.get("scenes") or []
     last = str(scenes[-1].get("narration", "")).strip() if scenes else ""
     ret = plan.get("retention") if isinstance(plan.get("retention"), dict) else {}
-    return last.endswith("?") or bool(ret.get("loop_ending"))
+    closes = bool(re.search(r"[।.!]$", last)) and len(last.split()) >= 4 and not last.endswith("...")
+    return last.endswith("?") or bool(ret.get("loop_ending")) or closes
 
 
 def clean_title_options(plan: dict) -> list[str]:
@@ -248,16 +251,14 @@ def is_soft(problem: str) -> bool:
 def structure_problems(plan: dict) -> list[str]:
     out = []
     if not str(plan.get("takeaway") or "").strip():
-        out.append("VALUE: add a 'takeaway' (the channel's own one-line insight) and speak it in a scene near the end")
-    elif not takeaway_spoken(plan):
-        out.append("VALUE: the takeaway is not spoken in any scene; use it word for word as one scene's narration")
+        out.append("VALUE: add a 'takeaway' (the channel's own one-line insight) for the description")
     opts = clean_title_options(plan)
     if len(opts) < 3:
         out.append("TITLES: give 3 different honest title options under 60 characters")
     elif any(len(o) > 70 for o in opts):
         out.append("TITLES: keep every title option under 60 characters")
     if not loop_or_question_ending(plan):
-        out.append("RETENTION: the last line must loop back to the hook or ask one specific question")
+        out.append("RETENTION: the last line must close the story (what finally happened or what it changed)")
     ret = plan.get("retention") if isinstance(plan.get("retention"), dict) else {}
     try:
         if ret.get("open_loop_scene") and int(ret["open_loop_scene"]) > 3:
@@ -399,9 +400,13 @@ def readiness(plan: dict, meta: dict, cfg: dict) -> dict:
     except (TypeError, ValueError):
         open_ok = False
     add("Viewer's question opened by scene 3", open_ok, f"scene {ret.get('open_loop_scene') or '?'}", 5)
-    add("Ending loops back or asks a question", loop_or_question_ending(plan),
+    add("Ending closes the story", loop_or_question_ending(plan),
         "last line: " + str((plan.get("scenes") or [{}])[-1].get("narration", ""))[:60], 10)
-    add("Channel's own takeaway is spoken", takeaway_spoken(plan), plan.get("takeaway") or "missing", 10)
+    # v4.9: the takeaway is spoken only when it is the story's natural end; otherwise the description carries it
+    add("Channel's own takeaway (spoken or in the description)",
+        takeaway_spoken(plan) or (bool(str(plan.get("takeaway") or "").strip())
+                                  and str(plan.get("takeaway")).strip()[:20] in str(plan.get("description") or "")),
+        plan.get("takeaway") or "missing", 10)
 
     variety = plan.get("_variety")
     add("Different from recent videos", isinstance(variety, list) and not variety,
@@ -497,6 +502,6 @@ def clarity_problems(plan: dict) -> list[str]:
             out.append(f"CLARITY: '{p}' announces a twist; show the turn in the story itself instead")
             break
     for i, s in enumerate(plan.get("scenes") or [], 1):
-        if isinstance(s, dict) and len(str(s.get("narration") or "").split()) > 14:
+        if isinstance(s, dict) and len(str(s.get("narration") or "").split()) > 18:
             out.append(f"CLARITY: scene {i} is too long to follow by ear; split it or say it in fewer words")
     return out

@@ -30,6 +30,21 @@ def load_config() -> dict:
         cfg = tomllib.load(f)
     OUTPUT.mkdir(exist_ok=True)
     DATA.mkdir(exist_ok=True)
+    return apply_script(cfg)
+
+
+def apply_script(cfg: dict) -> dict:
+    """v4.9: [script] sets the length of history videos (50-60 s by default) and the scene count, over the older
+    [quality] and [images] values, so a config.toml from an earlier version gets the new length too."""
+    sc = cfg.get("script") or {}
+    if (cfg.get("llm", {}).get("order") or [""])[0] == "mock":
+        return cfg  # practice mode has a short built-in script; its length rules stay as they were
+    q = cfg.setdefault("quality", {})
+    for key in ("target_seconds", "min_seconds", "max_seconds"):
+        if sc.get(key):
+            q[key] = sc[key]
+    if sc.get("scenes"):
+        cfg.setdefault("images", {})["scenes"] = int(sc["scenes"])
     return cfg
 
 

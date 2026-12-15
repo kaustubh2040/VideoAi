@@ -187,8 +187,8 @@ goes in pinned_comment, e.g. 'आपके हिसाब से असली �
 Short spoken sentences. No filler, no clickbait that the video does not deliver, no invented facts.
 Disputed or legendary details (famous dialogues, folk stories, exact numbers from ballads) must be framed as such
 in the narration itself ('कहा जाता है...', 'legend says...'), never stated as hard fact.
-Each scene is ONE short spoken sentence (5-11 words, about 2-3.5 seconds) with one distinct, specific visual,
-so the picture changes often. Scene 1 must have the most striking image of the whole video: a bright,
+Each scene is one or two short spoken sentences (6-16 words, about 3-6 seconds) with one distinct, specific
+visual; the studio adds camera cuts inside longer scenes, so the picture still changes often. Scene 1 must have the most striking image of the whole video: a bright,
 high-contrast close-up of a face or a dramatic action moment, never a dark empty landscape.
 Light every image so faces and the subject read clearly on a phone (dramatic but not murky); mix close-ups,
 medium shots and wide shots, and never repeat the same framing twice in a row. Image prompts are in ENGLISH and
@@ -237,12 +237,42 @@ STORY FIRST (this matters more than any single fact):
 - Every image matches its sentence, and the story's people stay the same people from scene to scene.
 """
 
+# v4.9: the July 1788 Red Fort video was well made but hard to follow by ear: a "but" with nothing before it to
+# contrast, a source sentence in the middle of the action ("सदाशिव दिनकर के पत्र से इस घटना का पता चलता है"), the
+# rescue told before the chaos it ended, a moral nobody had set up, and an ending that only repeated the hook.
+SCRIPT_FLOW = """
+CINEMATIC FLOW (v4.9, this overrides any rule above that conflicts with it):
+- Write the whole narration first as ONE continuous story, the way a film narrator tells it, then cut it into
+  scenes. Read it aloud in your head: every sentence must follow from the one before it, so a viewer who hears it
+  once can retell it in order.
+- Strict time order: setting -> who wants what -> what goes wrong -> the turn -> the climax -> what it changed.
+  Never jump back, never tell the rescue before the danger, never repeat a step.
+- Link the sentences with plain joining words where they fit (फिर, तभी, उसी रात, लेकिन, इसलिए, आख़िरकार, कुछ
+  ही दिनों में). Use लेकिन/पर/मगर only for a real contrast with the line just before. Every वह/उसने/उन्होंने
+  must point to the person named in the line just before; otherwise say the name.
+- Simple everyday Hindi, short clear sentences, one idea per sentence. No court or textbook words unless
+  explained in the same sentence.
+- Introduce each person once with who they are ('शाह आलम, दिल्ली का बूढ़ा मुग़ल बादशाह'), then keep the same name.
+- Cinematic: open inside a vivid moment (sound, light, a face), keep the tension rising, slow down for the
+  climax, and let the last two lines land the consequence.
+- Sources never stop the story. Do NOT write a separate sentence like 'X के पत्र से इस घटना का पता चलता है'.
+  If a witness matters, weave them into a story sentence ('दरबार के अख़बार-नवीस ने लिखा कि उस रात...') or
+  put the source in an info_card and the description only.
+- No moral or lesson line that the story did not build up to. The takeaway is optional in the narration: speak it
+  only if it is the natural last beat of this story; otherwise put it in the description.
+- The last line closes THIS story (what happened in the end, or what it changed) as one complete sentence. It may
+  echo a word from the hook when that sounds natural, but never just repeat the hook, its date or 'यहीं से
+  शुरू हुआ'.
+- Cover the complete story or topic: a viewer must not be left asking 'फिर क्या हुआ?'.
+"""
+PLAN_SYS += SCRIPT_FLOW
+
 PLAN_SCHEMA = """{
  "title": "curiosity title under 60 characters, no ALL CAPS, no false promises",
  "title_options": ["3 different honest titles under 60 characters; the first is the same as title"],
  "title_en": "honest English version of the title, under 60 characters",
  "description_en": "one English sentence describing the video",
- "takeaway": "the channel's own one-line insight (why it matters / what people get wrong), spoken word for word in a scene near the end",
+ "takeaway": "the channel's own one-line insight (why it matters / what people get wrong); spoken in the last scene only if it is the story's natural ending, otherwise used in the description",
  "retention": {"open_loop_scene": "scene number (1-3) where the viewer's question is opened",
                "rehook_scene": "scene number of the mid-video twist", "loop_ending": "true if the last line flows back into the first"},
  "hook": "first sentence, under 10 words, the strongest of hook_options",
@@ -285,14 +315,19 @@ for: hook strength (would a viewer stop scrolling in 1.5 s?), clarity, pacing, o
 value to the viewer, visual variety, and factual risk. Low scores are expected for generic or bland work.
 Treat as problems: legends or famous dialogues stated as plain fact (accuracy_risk at least medium),
 a scene-1 image prompt that is dark, empty or slow, two consecutive scenes with the same framing,
-any scene narration over 12 words, an ending that neither pays off the hook nor invites a comment,
+any scene narration over 18 words, an ending that does not close the story,
 a generic opening ('क्या आप जानते हैं', 'आज हम'), grammar mistakes in Hindi (check hook, hook_overlay and the last
 line word by word), any name, title, date or number that is NOT in the research notes (accuracy_risk high), and
 image prompts with anachronisms, wrong geography, statues/idols of the hero, or a visual that does not show
 what the sentence says.
 v4.3 clarity: score "clarity" low (under 7) when the script is a list of facts instead of one story, has more
 than 3 numbers, uses court/textbook words a 12-year-old would not understand without explanation, or announces a
-twist ('असली कहानी यहाँ से शुरू होती है') that never comes."""
+twist ('असली कहानी यहाँ से शुरू होती है') that never comes.
+v4.9 flow: read the narration aloud line by line and score "flow" out of 10. Score it under 7 when a line does not
+follow from the one before, the events are out of time order, लेकिन/पर/मगर starts a line with nothing to contrast,
+a वह/उसने has no clear person, a sentence about a source interrupts the story, a moral appears that the story did
+not build up, the ending only repeats the hook, or the story stops before it is complete. Name each such line in
+"problems" and give the rewritten line in "fixes"."""
 CRITIC_SYS += youtube_ready.CRITIC_RULES
 
 
@@ -342,7 +377,7 @@ Story format: {topic['format']} {('- ' + topic['angle']) if topic.get('angle') e
 {viral.prompt_block(topic['format']) if cfg.get('viral', {}).get('enabled', True) else ''}
 Script language: {ch['language']} (natural spoken {ch['language']}, as a popular creator would say it)
 Audience: {ch.get('audience', '')}
-Length: {words} words total across exactly {n} scenes (about {cfg['quality'].get('target_seconds', 40)} seconds spoken). Shorter is better than longer: every extra second costs retention.
+Length: {words} words total across exactly {n} scenes (about {cfg['quality'].get('target_seconds', 40)} seconds spoken). Tell the complete story in that time, with no filler.
 Visual style for every image prompt: {ch.get('visual_style', '')}
 Research notes (use only these facts if present; otherwise only well-established facts):
 {notes.get('notes', '')[:6000] or '(none - stick to widely documented facts and flag uncertainty)'}
@@ -367,7 +402,7 @@ Plan to review:
 {json.dumps({k: v for k, v in data.items() if not k.startswith('_')}, ensure_ascii=False)[:9000]}
 
 Return JSON: {{"score": 0-10 overall, "hook": 0-10, "clarity": 0-10, "originality": 0-10,
-"visual_variety": 0-10, "retention": 0-10, "value": 0-10, "accuracy_risk": "low|medium|high",
+"visual_variety": 0-10, "retention": 0-10, "value": 0-10, "flow": 0-10, "accuracy_risk": "low|medium|high",
 "ad_safety": "full|limited|none", "best_hook": "copy the strongest of hook_options exactly",
 "problems": ["..."],
 "fixes": ["concrete rewrite instructions"]}}"""
@@ -593,6 +628,7 @@ def validate(data: dict, n_expected: int, patterns: dict | None = None, notes: s
     issues += youtube_ready.evidence_problems(data, notes)
     issues += youtube_ready.folklore_problems(data)
     issues += youtube_ready.clarity_problems(data)  # v4.3: a story, not a fact sheet
+    issues += flow_problems(data)  # v4.9: one story heard in order
     issues += viral.problems(data)  # v4.4: hook, open loops, loop ending, angle
     if patterns:
         rep = viral.angle_repeats(data.get("angle", ""), patterns.get("angles", []))
@@ -654,6 +690,89 @@ Return JSON: {{"lines": ["..."]}}"""
     return out
 
 
+SOURCE_LINE = re.compile(r"(?:से|के\s+(?:मुताबिक|मुताबिक़|अनुसार))\s+(?:\S+\s+){0,4}?(?:का|की|के)?\s*"
+                         r"(?:पता\s+चलता|पता\s+लगता|मालूम\s+होता|जानकारी\s+मिलती)")
+CONTRAST = ("लेकिन", "पर ", "पर,", "मगर", "किंतु", "परंतु")
+
+
+def flow_problems(data: dict) -> list[str]:
+    """v4.9: lines that break the story when heard once (rules only, no AI call)."""
+    out = []
+    scenes = [s for s in data.get("scenes") or [] if isinstance(s, dict)]
+    for i, s in enumerate(scenes, 1):
+        narr = str(s.get("narration") or "").strip()
+        if SOURCE_LINE.search(narr):
+            out.append(f"STORY: scene {i} stops the story to name a source ('{narr[:60]}'); weave the witness into a "
+                       "story sentence ('... ने लिखा कि ...') or move the source to the info card and description")
+        if i == 1 and narr.startswith(CONTRAST):
+            out.append("STORY: the first line starts with 'but'; start with the moment itself")
+    if len(scenes) > 2:
+        hook = str(data.get("hook") or scenes[0].get("narration", ""))
+        last = str(scenes[-1].get("narration") or "")
+        back = (_numbers(hook) & _numbers(last)) and re.search(r"उसी|यहीं|शुरू\s+हु", last)
+        if hook and (back or difflib.SequenceMatcher(None, _norm(hook), _norm(last)).ratio() > .6):
+            out.append("STORY: the last line only repeats the hook; end on what finally happened or what it changed")
+    return out
+
+
+def smooth(cfg, data: dict, log=print) -> dict:
+    """v4.9: one last read-aloud pass so the final script flows as one story. Same lines, same order, same
+    facts: only joining words, names for unclear pronouns and word order change. Any new number, a missing
+    line or a much longer script rejects the rewrite."""
+    scenes = data.get("scenes") or []
+    lines = [s.get("narration", "") for s in scenes]
+    if len(lines) < 3:
+        return data
+    lang = cfg["channel"].get("language", "Hindi")
+    shots = [str(s.get("image_prompt", ""))[:90] for s in scenes]
+    user = f"""This is the final narration of a {lang} YouTube Short, one line per scene, in order. Each line is spoken
+over its picture (short picture descriptions are given). Read it aloud as one story and fix only what breaks the
+flow:
+- a line that does not follow from the one before: add or change a joining word (फिर, तभी, उसी रात, इसलिए,
+  आख़िरकार) or reorder words inside the line;
+- लेकिन/पर/मगर with nothing to contrast: replace it;
+- वह/उसने/उन्होंने with no clear person: use the name;
+- a separate sentence about a source ('... के पत्र से पता चलता है'): turn it into part of the story
+  ('... ने लिखा कि ...') or drop that sentence if the line has another sentence;
+- hard words: use simple everyday {lang}.
+Keep exactly {len(lines)} lines in the same order, each still about its picture. Keep every name, date and number
+exactly as written. Add NO new facts, names, dates or numbers. Keep about the same length. Keep line 1's hook.
+Lines: {json.dumps(lines, ensure_ascii=False)}
+Pictures: {json.dumps(shots, ensure_ascii=False)}
+Return JSON: {{"lines": ["..."], "changed": ["short note per changed line"]}}"""
+    try:
+        res, _, label = llm.generate(cfg, "You are a film script editor who makes narration flow as one story.",
+                                     user, log=log)
+        new = res.get("lines") if isinstance(res, dict) else None
+    except Exception as exc:
+        log(f"  ! could not smooth the script ({str(exc)[:120]})")
+        return data
+    if not isinstance(new, list) or len(new) != len(lines) or not all(isinstance(x, str) and x.strip() for x in new):
+        log("  ! smoothed script had a different shape; keeping the original")
+        return data
+    for old, line in zip(lines, new):
+        if not _numbers(line) <= _numbers(old):
+            log("  ! smoothed script added a number; keeping the original")
+            return data
+    before = word_count(data)
+    out = json.loads(json.dumps(data, ensure_ascii=False))
+    for s, line in zip(out["scenes"], new):
+        s["narration"] = line.strip()
+    after = word_count(out)
+    if after > before * 1.12 + 4:
+        log(f"  ! smoothed script grew {before} -> {after} words; keeping the original")
+        return data
+    changed = sum(a.strip() != b.strip() for a, b in zip(lines, new))
+    if not changed:
+        return data
+    if lines[0].strip() != new[0].strip() and data.get("hook") and data["hook"] not in new[0]:
+        out["hook"] = viral._first_sentence(new[0])
+    out["_smoothed"] = {"lines_changed": changed, "provider": label,
+                        "notes": res.get("changed", [])[:12] if isinstance(res.get("changed"), list) else []}
+    log(f"  script smoothed: {changed} line(s) now follow on better")
+    return out
+
+
 def plan_rank(score: float, hard: list, review: dict) -> float:
     """One number to compare script versions: the critic's score, minus hard structure problems and risks."""
     r = float(score or 0) - 1.5 * len(hard or [])
@@ -696,6 +815,14 @@ def build_plan(cfg, topic: dict, log=print) -> dict:
         if clarity < 7:  # v4.3: hard to follow by ear is worth one rewrite
             problems.append(f"STORY: the editor rates clarity {clarity:g}/10; tell it as one simple story")
             hard = [p for p in problems if not youtube_ready.is_soft(p)]
+        try:
+            flow = float(review.get("flow", 10) or 10)
+        except (TypeError, ValueError):
+            flow = 10.0
+        if flow < 7:  # v4.9: lines that do not follow each other are worth one rewrite
+            problems.append(f"STORY: the editor rates the flow {flow:g}/10; tell it in time order, each line "
+                            "following from the one before, as one continuous cinematic story")
+            hard = [p for p in problems if not youtube_ready.is_soft(p)]
         if viral.apply_best_hook(data, review):
             log(f"  hook: using the critic's pick '{data['hook'][:60]}'")
         rank = plan_rank(score, hard, review)
@@ -732,6 +859,8 @@ def build_plan(cfg, topic: dict, log=print) -> dict:
         known = {x["url"] for x in notes.get("sources", [])}
         notes.setdefault("sources", []).extend(x for x in fc.get("sources", []) if x["url"] not in known)
         notes["grounded"] = bool(notes.get("sources"))
+    if cfg.get("script", {}).get("smooth", True):
+        data = smooth(cfg, data, log)  # v4.9: fact fixes and cuts can leave a line that no longer follows
     data["_review"] = review
     data["_variety"] = youtube_ready.variety_problems(data, patterns)
     data["_research"] = notes

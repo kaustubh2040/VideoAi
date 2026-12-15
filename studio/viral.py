@@ -2,8 +2,8 @@
 ending, and one distinct angle per video. Pure rules: no extra AI calls.
 
 Based on what works on Shorts in late 2026: the voice and the strongest picture in the first second,
-open loops that carry the viewer from beat to beat, 30-40 seconds, and an ending that flows back into
-the start so the video replays. The comment question lives in the pinned comment, not the narration.
+open loops that carry the viewer from beat to beat, and an ending that pays off the hook. v4.9: 50-60 seconds,
+told as one continuous story in time order. The comment question lives in the pinned comment, not the narration.
 """
 import difflib
 import re
@@ -24,8 +24,8 @@ FORMATS = {
     "mid-action story": {
         "match": ("decision", "changed history", "forgot", "moment", "story", "battle", "escape"),
         "beats": "1 HOOK: start in the middle of the action at the most tense moment. 2 WHO and what was at stake. "
-                 "3-4 THE OBSTACLE, rising. 5 THE CHOICE or turn. 6 WHAT HAPPENED NEXT. LAST: one line that "
-                 "returns to the opening moment, so it loops.",
+                 "3-4 THE OBSTACLE, rising. 5 THE CHOICE or turn. 6 THE CLIMAX and what happened in the end. "
+                 "LAST: one line on what it changed, all in time order.",
     },
     "you are there": {
         "match": ("day in the life", "you are", "pov", "travel", "imagine"),
@@ -52,12 +52,13 @@ three different hooks in "hook_options" (types: bold specific claim, curiosity g
 one shocking number, direct question to the viewer). Put the strongest one in "hook" and start scene 1 with it.
 Never open with a greeting, the channel, a date alone or 'आज हम'.
 OPEN LOOPS: every scene except the last ends on something unanswered that the next scene answers.
-LOOP ENDING: write the LAST line first. It repeats a key word of the hook or answers it, so the video flows
-straight back into the start when it replays. The last line never asks for likes, subscribes or comments;
+ENDING (v4.9): the last line closes the story: what finally happened, or what it changed, in one complete
+sentence. It may echo a key word of the hook when that sounds natural, but never just repeats the hook or its date.
+The last line never asks for likes, subscribes or comments;
 put the comment question only in "pinned_comment" (a specific question, e.g. 'आप उस दिन दरबार में होते तो क्या करते?').
 ANGLE: one sentence in "angle": what THIS video shows that others on the topic do not.
-SOURCES IN THE VOICE: attribute 1-2 key claims to their source in the narration ('बर्नियर ने लिखा...',
-'फ़ारसी तवारीख़ बताती है...'), never to an AI or to 'experts'."""
+SOURCES IN THE VOICE: attribute at most 1-2 key claims to their source INSIDE a story sentence ('बर्नियर ने लिखा
+कि...'), never as a separate sentence that stops the story, never to an AI or to 'experts'."""
 
 CTA = re.compile(r"सब्सक्राइब|subscribe|लाइक|like\s+करें|कमेंट\s+(?:करें|में)|comment\s+below|फ़ॉलो|follow\s+करें|"
                  r"बेल\s+आइकन|शेयर\s+करें", re.I)
@@ -113,8 +114,8 @@ def problems(plan: dict) -> list[str]:
         out.append("LOOP: the last line asks for likes/subscribes/comments; end on the story (echo the hook) and move "
                    "the question to pinned_comment")
     if not loops_back(plan):
-        out.append("RETENTION: the last line does not echo the hook; repeat a key word of the hook or answer it so the "
-                   "video loops")
+        out.append("RETENTION: the last line does not answer the hook; end on what finally happened or what it "
+                   "changed")
     if not str(plan.get("angle") or "").strip():
         out.append("VALUE: add an 'angle': one sentence on what this video shows that others on the topic do not")
     if len([o for o in plan.get("hook_options") or [] if isinstance(o, str) and o.strip()]) < 2:

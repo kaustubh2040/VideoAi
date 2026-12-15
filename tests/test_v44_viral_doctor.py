@@ -235,7 +235,7 @@ def test_remaster_fixes_quiet_audio(tmp_path):
 # ---------------------------------------------------------------- viral engine
 def test_formats_map_to_six_structures():
     assert {viral.canonical(f) for f in load_config()["channel"]["formats"]} == set(viral.FORMATS)
-    assert "LOOP ENDING" in viral.prompt_block("a day in the life")
+    assert "ENDING" in viral.prompt_block("a day in the life")
 
 
 def test_viral_problems():

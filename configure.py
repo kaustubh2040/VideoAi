@@ -58,6 +58,8 @@ UPGRADE = {  # section: {key: (toml value, force)}; force=True overwrites the ol
     "quality": {"target_seconds": ("40", False), "max_seconds": ("50", True), "fact_check_rounds": ("3", False)},
     "images": {"scenes": ("10", True)},
     "render": {"synth_music": ("true", False)},
+    "script": {"target_seconds": ("55", False), "min_seconds": ("45", False), "max_seconds": ("62", False),
+               "scenes": ("12", False), "smooth": ("true", False)},
     "shots": {"enabled": ("true", False), "split_seconds": ("3.0", False), "three_shot_seconds": ("5.4", False),
               "max_zoom": ("1.9", False)},
     "intel": {"ai_vision": ("true", False)},

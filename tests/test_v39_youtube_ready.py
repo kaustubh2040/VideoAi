@@ -101,9 +101,10 @@ class Structure(unittest.TestCase):
         self.assertIn("takeaway", probs)
         self.assertIn("title options", probs)
 
-    def test_takeaway_must_be_spoken(self):
+    def test_takeaway_need_not_be_spoken(self):
+        # v4.9: a moral the story never built up broke the Red Fort video; the takeaway may live in the description
         probs = yr.structure_problems(_plan(takeaway="यह लाइन कहीं बोली नहीं गई है बिल्कुल"))
-        self.assertTrue(any("spoken" in p for p in probs))
+        self.assertFalse(any("spoken" in p for p in probs))
 
 
 class Readiness(unittest.TestCase):
@@ -171,6 +172,8 @@ class PlannerIntegration(unittest.TestCase):
         calls = {"critic": 0, "write": 0}
 
         def fake(cfg, system, user, want_json=True, search=False, log=print, role="write"):
+            if "film script editor" in system.lower():  # v4.9 read-aloud pass, not a rewrite of the plan
+                return {"lines": None}, [], "x"
             if "critic" in system.lower():
                 calls["critic"] += 1
                 rating = "limited" if calls["critic"] == 1 else "full"
@@ -249,6 +252,8 @@ class QuotaAndFalseAlarms(unittest.TestCase):
         calls = {"write": 0}
 
         def fake(cfg, system, user, want_json=True, search=False, log=print, role="write"):
+            if "film script editor" in system.lower():  # v4.9 read-aloud pass, not a rewrite of the plan
+                return {"lines": None}, [], "x"
             if "critic" in system.lower():
                 return {"score": 9, "accuracy_risk": "low", "ad_safety": "full", "problems": [], "fixes": []}, [], "x"
             calls["write"] += 1
