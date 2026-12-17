@@ -56,6 +56,7 @@ openai_model = "gpt-6.2-astra"         # optional paid fallback (model from your
 order = ["cloudflare"]
 cloudflare_model = "@cf/black-forest-labs/flux-2-klein-4b"
 width = 896                            # 896x1600 costs ~210 of 10,000 free neurons per image
+era_look = true                        # v5.0: period dress and buildings per era; one fixed face per named person
 height = 1600
 use_character_reference = true         # feed the first character image back for consistency
 comfyui_url = "http://127.0.0.1:8188"
@@ -121,6 +122,8 @@ hit_db = -9
 engine = "living"                      # "living" = 2.5D depth camera + animated effects; "kenburns" = old zoom/pan
 parallax = true                        # depth model (27 MB, downloads once, CPU) for real camera depth
 parallax_strength = 0.8                 # v5.0: 0.8 (was 0.55, too gentle to notice); 0.5 subtle ... 1.2 strong
+alive = true                           # v5.0: people breathe and sway, crowds move (no AI video needed)
+blink = true                           # v5.0: faces blink every few seconds when the eyes can be found
 protect_faces = true                   # suppress warping on detected faces
 protect_edges = true                   # reduce warping on sharp historical objects
 masked_strength = 0.70                 # gentle local motion only inside masks approved in Living scenes
@@ -234,6 +237,8 @@ max_graphics = 3     # maps / clocks / timelines per video
 map_stage = true
 map_look = "auto"
 evidence_card = true # the real photo lands like a printed piece of evidence with a red stamp
+hook_drone = true    # v5.0: a low drone under the hook line
+era_grade = true     # v5.0: a light colour look per era (aged print for ancient times, warm for Maratha/Mughal)
 max_weather = 4      # scenes with a weather or atmosphere layer
 # v4.3: 20 reusable assets placed on their trigger words (counter, calendar, hourglass, scales,
 # scroll, seal, crown, ship, army, magnifier, prison bars, quill, temple bell, myth/truth stamp,

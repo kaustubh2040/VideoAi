@@ -79,13 +79,23 @@ Never: graphic violence, blood, gore, dead bodies, torture, weapons aimed at peo
 drugs, self-harm or suicide, hate, real-world medical or legal advice, dangerous stunts viewers might copy,
 or a title that promises something the story does not deliver.
 
+SCREEN TOOLS (optional, use only where the story really has them; they make it feel like a film):
+- "stamp": a time-and-place line typed in the corner, Hindi, at most 5 words, like "रात 2:14 · हॉस्टल". Put one
+  on the world scene and only where the time or place changes; otherwise "".
+- "phone": only when a phone is part of the story (at most 2 scenes): {{"kind": "chat", "name": "who", "messages":
+  [{{"from": "me" or "them", "text": "short Hindi message"}}]}} (2 to 4 messages), or {{"kind": "call", "name":
+  "who"}}, or {{"kind": "notification", "name": "who", "text": "short Hindi message"}}. Never real apps or brands.
+- "punch_word": on the twist scene only: the one or two words that hit hardest, exactly as spoken in that line.
+- "time_jump": like "3 दिन बाद" when time jumps forward at the start of a scene; otherwise "".
+- story "series": true only when the ending openly leaves a question for a Part 2; usually false.
+
 ALSO RETURN: title (Hindi, at most 70 characters, intriguing and honest, may end with one emoji), title_en,
 description (Hindi, 2 or 3 lines; say it is an original fictional story; no links), tags (8 to 12, Hindi and
 English), genre, setting, logline (ENGLISH, one line), clue, music_mood ({'|'.join(MOODS)}).
 Every scene: beat, narration (Hindi), delivery ({'|'.join(DELIVERIES)}), shot, characters (ids in the picture),
-place (a place id).
+place (a place id), and the optional stamp, phone, punch_word, time_jump.
 Answer ONLY the JSON object with keys: title, title_en, description, tags, genre, setting, logline, clue,
-music_mood, characters, places, scenes.
+music_mood, series, characters, places, scenes.
 Audience note: {ch.get('audience', '')}"""
 
 
@@ -137,8 +147,10 @@ def normalise(story: dict) -> dict:
             "delivery": s.get("delivery") if s.get("delivery") in DELIVERIES else "calm",
             "shot": str(s.get("shot") or "")[:500],
             "characters": [c for c in (s.get("characters") or []) if c in ids][:3],
-            "place": s.get("place") if s.get("place") in pids else (scenes[-1]["place"] if scenes else pids[0])})
+            "place": s.get("place") if s.get("place") in pids else (scenes[-1]["place"] if scenes else pids[0]),
+            **screen_tools(s)})
     story["scenes"] = scenes
+    story["series"] = story.get("series") is True
     story["tags"] = [str(t) for t in (story.get("tags") or [])][:14]
     for k in ("title", "title_en", "description", "genre", "setting", "logline", "clue"):
         story[k] = str(story.get(k) or "").strip()
@@ -146,9 +158,38 @@ def normalise(story: dict) -> dict:
     return story
 
 
+def _short(x, n: int) -> str:
+    return re.sub(r"\s+", " ", str(x or "")).strip()[:n]
+
+
+def screen_tools(s: dict) -> dict:
+    """v5.0 optional per-scene screen tools, cleaned (bad shapes are dropped, never fatal)."""
+    out = {}
+    if _short(s.get("stamp"), 40):
+        out["stamp"] = _short(s.get("stamp"), 40)
+    if _short(s.get("time_jump"), 24):
+        out["time_jump"] = _short(s.get("time_jump"), 24)
+    if _short(s.get("punch_word"), 20) and len(_short(s.get("punch_word"), 20).split()) <= 2:
+        out["punch_word"] = _short(s.get("punch_word"), 20)
+    ph = s.get("phone")
+    if isinstance(ph, dict) and ph.get("kind") in ("chat", "call", "notification"):
+        p = {"kind": ph["kind"], "name": _short(ph.get("name"), 24)}
+        if ph["kind"] == "chat":
+            p["messages"] = [{"from": "me" if str(m.get("from")).lower() == "me" else "them",
+                              "text": _short(m.get("text"), 40)}
+                             for m in (ph.get("messages") or []) if isinstance(m, dict) and _short(m.get("text"), 40)][:4]
+            if not p["messages"]:
+                return out
+        if ph["kind"] == "notification":
+            p["text"] = _short(ph.get("text"), 40)
+        out["phone"] = p
+    return out
+
+
 def safety_problems(story: dict) -> list[str]:
     text = " ".join([story.get("title", ""), story.get("description", ""), " ".join(story.get("tags", []))]
-                    + [f"{s.get('narration', '')} {s.get('shot', '')}" for s in story.get("scenes", [])]).lower()
+                    + [f"{s.get('narration', '')} {s.get('shot', '')} {s.get('stamp', '')} {s.get('punch_word', '')} "
+                       + json.dumps(s.get("phone") or {}, ensure_ascii=False) for s in story.get("scenes", [])]).lower()
     text = " " + re.sub(r"[^\wऀ-ॿ-]+", " ", text) + " "  # whole words only: "तलाश" (search) is not "लाश"
     probs = [f"SAFETY: remove '{w}' (YouTube advertiser-friendly rules); keep the danger without showing it"
              for w in UNSAFE if " " + w.lower() in text]

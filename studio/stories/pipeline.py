@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from . import config as sc
-from . import media, topics, writer
+from . import fx, media, topics, writer
 
 
 def _slug(s: str) -> str:
@@ -115,11 +115,19 @@ def make(base_cfg: dict | None = None, idea: dict | None = None, mock: bool = Fa
     rc = cfg["render"]
     pics = media.pictures(cfg, story, folder, log)
     voice = media.narrate(cfg, story, folder, mock=mock, log=log)
+    fxc = cfg.get("fx", {})
+    pause = fx.twist_pause(voice, story, folder, float(fxc.get("twist_pause", 0.45))) if fxc.get("story_sound", True) else 0.0
     times = media.timeline(voice, int(rc.get("fps", 30)))
-    shots = media.clips(story, pics, times, folder, rc, log)
+    shots = media.clips(story, pics, times, folder, rc, log, mc=cfg.get("motion"))
     log("Adding captions and sound...")
-    media.captions(voice, times, rc, folder / "captions.ass")
-    mixed = media.mix(voice, story, folder, rc, times[-1][1])
+    try:  # v5.0 phone screens, stamps, punch word, time jumps, Part 2 card and story sound
+        extra = fx.build(story, voice, times, rc, cfg, pause=pause)
+        log(f"  story tools: {extra['shown']}, {len(extra['cues'])} sounds")
+    except Exception as e:  # noqa: BLE001  the story still renders without them
+        log(f"  ! story tools skipped ({str(e)[:120]})")
+        extra = {}
+    media.captions(voice, times, rc, folder / "captions.ass", extra)
+    mixed = media.mix(voice, story, folder, rc, times[-1][1], extra.get("cues"), extra.get("music"))
     final = media.assemble(shots, mixed, folder / "captions.ass", folder / "final.mp4", rc)
     doctor.remaster_audio(final)
     thumb = folder / "thumbnail.jpg"

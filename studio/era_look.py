@@ -80,3 +80,21 @@ def people_in(plan: dict, scene: dict) -> list[dict]:
 
 def person_seed(look: str) -> int:
     return int(hashlib.sha1(str(look).encode("utf-8")).hexdigest()[:8], 16) % (2**31 - 1) or 1
+
+
+# v5.0 H12: a light colour look per era, added after the edit template's grade. Old eras get an aged, warm
+# print look; the British period a slightly faded one. Gentle on purpose: faces must still look natural.
+ERA_GRADES = {
+    "ancient": "colorchannelmixer=rr=0.92:rg=0.08:gr=0.06:gg=0.88:gb=0.06:br=0.06:bg=0.12:bb=0.78,eq=saturation=0.9",
+    "sultanate": "colorchannelmixer=rr=0.94:rg=0.06:gr=0.05:gg=0.9:gb=0.05:br=0.05:bg=0.1:bb=0.82,eq=saturation=0.92",
+    "vijayanagara": "colorchannelmixer=rr=0.94:rg=0.06:gr=0.05:gg=0.9:gb=0.05:br=0.05:bg=0.1:bb=0.82,eq=saturation=0.92",
+    "maratha": "colorbalance=rm=0.03:gm=0.01:bm=-0.04",
+    "mughal": "colorbalance=rm=0.03:gm=0.01:bm=-0.04",
+    "rajput": "colorbalance=rm=0.03:gm=0.01:bm=-0.04",
+    "british": "eq=saturation=0.9:contrast=1.03,colorbalance=rh=0.02:bh=-0.02",
+}
+OLD_ERAS = {"ancient", "sultanate", "vijayanagara"}
+
+
+def era_grade(plan: dict) -> str:
+    return ERA_GRADES.get(era_key(plan), "")

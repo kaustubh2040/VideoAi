@@ -284,8 +284,21 @@ def timeline_events(cv: Canvas, a: float, b: float, year: int, label: str = "", 
               rf"\1c{WHITE}\1a&H60&\fad(120,260)", rrect(4 * z, 40 * z, 2 * z) + r"{\p0}")
     land = a + .55 + 0.9
     target = round(X(year))
+    start_x = x0
+    if len(years) == 2:  # v5.0 H11: two spoken years: the bar fills from one to the other
+        other = years[0] if years[1] == year else years[1]
+        sx, l_, r_ = round(X(other)), round(min(X(other), target)), round(max(X(other), target))
+        start_x = sx
+        grow = (rf"\clip({l_},{y - 30},{l_},{y + 30})\t(550,1450,\clip({l_},{y - 30},{r_},{y + 30}))" if sx <= target
+                else rf"\clip({r_},{y - 30},{r_},{y + 30})\t(550,1450,\clip({l_},{y - 30},{r_},{y + 30}))")
+        cv.ev(22, a, b, "XPanel", rf"\an7\pos({l_},{y - round(6 * z)})\p1\bord0\shad0\1c&H2E5BFF&{grow}\fad(0,260)",
+              rrect(max(4, r_ - l_), 20 * z, 10 * z) + r"{\p0}")
+        sl = _safe(str(other), 8)
+        sw = text_width(sl, 54 * z)
+        cv.text(a + .5, b, max(30 * z, min(W - 30 * z - sw, sx - sw / 2)), y + 34 * z, sl, "XSmall",
+                extra=rf"\fs{round(54 * z)}")
     cv.ev(24, a + .55, b, "XPanel",
-          rf"\an7\move({x0},{y - round(6 * z)},{target},{y - round(6 * z)},0,900)\p1\bord{max(2, round(3 * z))}"
+          rf"\an7\move({start_x},{y - round(6 * z)},{target},{y - round(6 * z)},0,900)\p1\bord{max(2, round(3 * z))}"
           rf"\3c{INK}\1c{GOLD}\shad{max(1, round(2 * z))}\fad(100,260)",
           f"m 0 0 l {round(-24 * z)} {round(-40 * z)} l {round(24 * z)} {round(-40 * z)}" + r"{\p0}")
     cv.ev(23, land, b, "XPanel", rf"\an7\pos({target},{y + round(4 * z)})\p1\1a&HFF&\bord{max(2, round(3 * z))}\3c{GOLD}"

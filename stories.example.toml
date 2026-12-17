@@ -45,6 +45,19 @@ caption_size = 78
 caption_y = 0.66            # captions sit below the middle; pictures keep faces in the upper half
 music_volume = 0.12
 shot_seconds = 3.6          # a scene longer than this gets a second, closer camera angle
+depth_camera = true         # v5.0: real 2.5D depth camera with breathing and blinks (false = the old flat camera)
+
+[fx]
+# v5.0 on-screen story tools and story sound. Each one shows only when the story uses it.
+phone_screens = true        # chat bubbles with typing dots, incoming calls, notifications
+stamps = true               # time and place typed in the corner: "रात 2:14 · हॉस्टल"
+punch_word = true           # the twist's key word fills the screen with a flash
+time_jumps = true           # "3 दिन बाद" card with a film-burn flash
+part2_card = true           # "भाग 2 जल्द..." at the end when the story is a series
+part2_text = "भाग 2 जल्द..."
+story_sound = true          # phone buzz and ding, heartbeat under the turn, a hit at the twist, music lift
+twist_pause = 0.45          # seconds of silence before the twist line (the held breath)
+sfx_db = -14
 
 [youtube]
 # Not a children's channel: these stories are made for adults, so uploads are NOT marked "made for kids".

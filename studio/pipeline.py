@@ -795,6 +795,12 @@ def _edit_and_effects(cfg, folder, plan, topic, scenes, rc, beat_plan, aid_plan,
                                    beat_plan=beat_plan, hook_end=hook_end, avoid_scenes=avoid, log=log)
             if template and fx is not None:
                 fx["grade"] = edit_templates.grade_filter(template)
+            if fx is not None and cfg.get("effects", {}).get("era_grade", True):  # v5.0 H12 look per era
+                from . import era_look
+                eg = era_look.era_grade(plan)
+                if eg:
+                    fx["grade"] = ",".join(x for x in (eg, fx.get("grade", "")) if x)
+                    log(f"  era look: {era_look.era_key(plan)}")
         except Exception as exc:
             log(f"  ! effects skipped: {str(exc)[:160]}")
     elif template:

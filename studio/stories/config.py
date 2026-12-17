@@ -36,6 +36,8 @@ def load(base: dict | None = None) -> dict:
     pc = cfg.get("pictures", {})
     img.update({"width": pc.get("width", 768), "height": pc.get("height", 1344), "vision_check": False})
     cfg["images"] = img
+    # v5.0: the depth camera uses the history section's motion settings unless stories/config.toml sets its own
+    cfg["motion"] = _merge(copy.deepcopy(base.get("motion", {}) or {}), cfg.get("motion", {}) or {})
     over = base.get("_stories_overrides") or {}
     if over.get("genre") in cfg["channel"].get("genres", []):
         cfg["channel"]["genres"] = [over["genre"]]

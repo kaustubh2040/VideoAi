@@ -423,7 +423,9 @@ def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | Non
                 try:  # v5.0: a full-screen map with a camera glide, falls back to the inset card
                     look = str(ecfg.get("map_look", "auto"))
                     if look not in ("atlas", "parchment"):
-                        look = "parchment" if (template or {}).get("name") in PARCHMENT_LOOKS else "atlas"
+                        from . import era_look
+                        look = ("parchment" if (template or {}).get("name") in PARCHMENT_LOOKS
+                                or era_look.era_key(plan) in era_look.OLD_ERAS else "atlas")
                     length = round(b - a + 0.2, 2)
                     key = hashlib.sha1(json.dumps([it["places"], kind, length, look, W, H, fps, "v5.0"],
                                                   ensure_ascii=False, default=str).encode()).hexdigest()[:10]

@@ -99,3 +99,17 @@ def test_blink_is_short_and_regular():
     assert max(shut) > 0.9 and sum(1 for v in shut if v > 0) < 30 * 10 * 0.08
     starts = sum(1 for a, b in zip(shut, shut[1:]) if a == 0 and b > 0)
     assert 2 <= starts <= 4
+
+
+def test_timeline_fills_between_two_spoken_years_and_era_grade():
+    from studio import era_look, fx_graphics
+    cv = explainer.Canvas(1080, 1920)
+    fx_graphics.timeline_events(cv, 0, 4, 1707, "1707", other_years=[1658])
+    ev = "\n".join(cv.lines)
+    assert "&H2E5BFF&" in ev and "1658" in ev  # the filled span and the start year
+    cv2 = explainer.Canvas(1080, 1920)
+    fx_graphics.timeline_events(cv2, 0, 4, 1707, "1707")
+    assert "&H2E5BFF&" not in "\n".join(cv2.lines)
+    assert era_look.era_grade({"period": "Mauryan empire, Ashoka"}).startswith("colorchannelmixer")
+    assert era_look.era_grade({"period": "1663 Maratha"}).startswith("colorbalance")
+    assert era_look.era_grade({"period": "space race"}) == ""

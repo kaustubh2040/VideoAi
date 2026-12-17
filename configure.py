@@ -56,14 +56,16 @@ PRESETS = {
 
 UPGRADE = {  # section: {key: (toml value, force)}; force=True overwrites the old default with --upgrade
     "quality": {"target_seconds": ("40", False), "max_seconds": ("50", True), "fact_check_rounds": ("3", False)},
-    "images": {"scenes": ("10", True)},
+    "images": {"scenes": ("10", True), "era_look": ("true", False)},
     "render": {"synth_music": ("true", False)},
     "script": {"target_seconds": ("55", False), "min_seconds": ("45", False), "max_seconds": ("62", False),
                "scenes": ("12", False), "smooth": ("true", False),
                "detail_lock": ("true", False)},
     "shots": {"enabled": ("true", False), "split_seconds": ("3.0", False), "three_shot_seconds": ("5.4", False),
               "max_zoom": ("1.9", False), "max_hold": ("3.2", False)},
-    "effects": {"map_stage": ("true", False), "map_look": ('"auto"', False), "evidence_card": ("true", False)},
+    "effects": {"map_stage": ("true", False), "map_look": ('"auto"', False), "evidence_card": ("true", False),
+                "hook_drone": ("true", False), "era_grade": ("true", False)},
+    "motion": {"alive": ("true", False), "blink": ("true", False)},
     "intel": {"ai_vision": ("true", False)},
     "explainer": {"enabled": ("true", False), "max_beats": ("8", False), "ai_director": ("true", False),
                   "question_header": ("true", False), "fact_bar": ("true", False)},

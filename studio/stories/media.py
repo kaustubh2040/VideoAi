@@ -135,7 +135,8 @@ def shot_clip(img: Path, out: Path, seconds: float, motion: str, W: int, H: int,
          "-pix_fmt", "yuv420p", out])
 
 
-def clips(story: dict, pics: list[Path], times: list[tuple], folder: Path, rc: dict, log=print) -> list[Path]:
+def clips(story: dict, pics: list[Path], times: list[tuple], folder: Path, rc: dict, log=print,
+          mc: dict | None = None) -> list[Path]:
     """Every scene becomes one or two shots (a second, closer angle on long lines), so the picture changes
     every few seconds without drawing more pictures."""
     W, H, fps = int(rc.get("width", 1080)), int(rc.get("height", 1920)), int(rc.get("fps", 30))
@@ -152,10 +153,23 @@ def clips(story: dict, pics: list[Path], times: list[tuple], folder: Path, rc: d
             jobs.append((img, d / f"c{k:02d}b.mp4", secs - first, MOTIONS[(k + 3) % len(MOTIONS)], 1.22, .06))
         else:
             jobs.append((img, d / f"c{k:02d}a.mp4", secs, m1, 1.0, .09 if k else .14))
-    log(f"Moving the camera: {len(jobs)} shots...")
+    depth = bool(rc.get("depth_camera", True)) and mc is not None
+    log(f"Moving the camera: {len(jobs)} shots" + (" (depth camera)..." if depth else "..."))
     todo = [j for j in jobs if not j[1].exists()]
-    with ThreadPoolExecutor(max_workers=3) as ex:
-        list(ex.map(lambda j: shot_clip(j[0], j[1], j[2], j[3], W, H, fps, j[4], j[5]), todo))
+
+    def one(j):
+        if depth:
+            try:  # v5.0 S1: real 2.5D depth camera with breathing and blinks, like the history videos
+                from .. import motion
+                motion.render_scene(j[0], j[1], j[2], j[3], [], W, H, fps, base_render.encoder(False, 17),
+                                    punch=j[4], opening=j[5] > .1, mc=mc, seed=_seed(str(j[1].name)))
+                return
+            except Exception as e:  # noqa: BLE001  fall back to the smooth flat camera
+                log(f"  ! depth camera failed on {j[1].name} ({str(e)[:100]}); using the flat camera")
+        shot_clip(j[0], j[1], j[2], j[3], W, H, fps, j[4], j[5])
+
+    with ThreadPoolExecutor(max_workers=2 if depth else 3) as ex:
+        list(ex.map(one, todo))
     return [j[1] for j in jobs]
 
 
@@ -170,7 +184,7 @@ def _safe(s: str) -> str:
     return str(s).replace("{", "(").replace("}", ")").replace("\\", " ")
 
 
-def captions(voice: list[dict], times: list[tuple], rc: dict, path: Path) -> int:
+def captions(voice: list[dict], times: list[tuple], rc: dict, path: Path, extra: dict | None = None) -> int:
     """Word-by-word captions in one fixed place under the middle of the frame, a few words at a time, the
     spoken word lit up. Nothing else is drawn on the picture, so nothing overlaps."""
     W, H = int(rc.get("width", 1080)), int(rc.get("height", 1920))
@@ -195,28 +209,59 @@ def captions(voice: list[dict], times: list[tuple], rc: dict, path: Path) -> int
             "ScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, "
             "SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, "
             "Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-            f"Style: Cap,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00101010,&H78000000,1,0,0,0,100,100,0,0,1,6,3,5,60,60,0,1\n\n"
+            f"Style: Cap,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00101010,&H78000000,1,0,0,0,100,100,0,0,1,6,3,5,60,60,0,1\n"
+            + "".join(st + "\n" for st in (extra or {}).get("styles", [])) + "\n"
             "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+    lines += list((extra or {}).get("events", []))  # v5.0 phone screens, stamps, punch word, cards
     path.write_text(head + "\n".join(lines) + "\n", encoding="utf-8")
     return len(lines)
 
 
-def mix(voice: list[dict], story: dict, folder: Path, rc: dict, total: float) -> Path:
-    """Voice, with a quiet music bed matched to the story's mood (your licensed tracks first, else a built-in bed)."""
+def music_volume(vol: float, shape: dict | None) -> str:
+    """v5.0: the music dips in the held breath before the twist and lifts for the climax."""
+    shape = shape or {}
+    expr = "1"
+    if shape.get("lift_from") is not None:
+        expr = f"if(gte(t,{float(shape['lift_from']):.3f}),1.35,1)"
+    for a, b in shape.get("dip") or []:
+        expr = f"if(between(t,{a:.3f},{b:.3f}),0.25,{expr})"
+    return f"volume='{vol}*{expr}':eval=frame" if expr != "1" else f"volume={vol}"
+
+
+def mix(voice: list[dict], story: dict, folder: Path, rc: dict, total: float, cues: list[dict] | None = None,
+        shape: dict | None = None) -> Path:
+    """Voice, with a quiet music bed matched to the story's mood (your licensed tracks first, else a built-in bed),
+    and v5.0 story sounds (phone, heartbeat, hits) when there are any."""
     from .. import audio
     vo = folder / "voice.wav"
     base_render.concat_audio([Path(v["path"]) for v in voice], vo, folder)
     out = folder / "mix.wav"
+    bed = None
+    if cues:
+        try:
+            bed = audio.build_fx_bed(folder / "story_fx.wav", total, cues)
+        except Exception:  # noqa: BLE001  sound effects are optional
+            bed = None
     track = audio.pick_music({"music_dir": rc.get("music_dir", "assets/music"), "synth_music": True},
                              story.get("music_mood", "mystery"))
-    if not track:
+    if not track and not bed:
         _ff(["-i", vo, "-ar", 48000, "-ac", 2, out])
         return out
     vol = float(rc.get("music_volume", .12))
     fade = max(0.0, total - 2.0)
-    graph = (f"[1:a]volume={vol},atrim=0:{total:.3f},afade=t=in:d=1.2,afade=t=out:st={fade:.3f}:d=2,"
-             f"aresample=48000[m];[0:a]aresample=48000[v];[v][m]amix=inputs=2:duration=first:normalize=0[a]")
-    _ff(["-i", vo, "-stream_loop", -1, "-i", track, "-filter_complex", graph, "-map", "[a]", "-ac", 2, out])
+    args, graph, mixin = ["-i", vo], ["[0:a]aresample=48000[v]"], "[v]"
+    if track:
+        args += ["-stream_loop", -1, "-i", track]
+        graph.append(f"[1:a]{music_volume(vol, shape)},atrim=0:{total:.3f},afade=t=in:d=1.2,"
+                     f"afade=t=out:st={fade:.3f}:d=2,aresample=48000[m]")
+        mixin += "[m]"
+    if bed:
+        args += ["-i", bed]
+        graph.append(f"[{2 if track else 1}:a]aresample=48000[f]")
+        mixin += "[f]"
+    n = mixin.count("[")
+    graph.append(f"{mixin}amix=inputs={n}:duration=first:normalize=0[a]")
+    _ff([*args, "-filter_complex", ";".join(graph), "-map", "[a]", "-ac", 2, out])
     return out
 
 
