@@ -69,6 +69,9 @@ class AssetLibrary(unittest.TestCase):
         for asset, line in TRIGGERS.items():
             with self.subTest(asset=asset):
                 found = [c["asset"] for c in al.detect(line)]
+                if asset in al.ALONE_OFF:  # v5.1: shown only through the counter, never as a bare icon
+                    self.assertNotIn(asset, found, line)
+                    continue
                 self.assertIn(asset, found, line)
                 for c in al.detect(line):
                     self.assertTrue(not c["label"] or all(w in line for w in c["label"].split()),
@@ -96,7 +99,7 @@ class AssetLibrary(unittest.TestCase):
         cv = explainer.Canvas(W, H)
         t = 0.0
         for asset, line in TRIGGERS.items():
-            if al.ASSETS[asset]["kind"] != al.ICON:
+            if al.ASSETS[asset]["kind"] != al.ICON or asset in al.ALONE_OFF:
                 continue
             item = next(c for c in al.detect(line) if c["asset"] == asset)
             w, h = al.box(cv, item)

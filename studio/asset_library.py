@@ -66,7 +66,7 @@ ASSETS: dict[str, dict] = {
                  "sounds": [("paper", 0.3, -15), ("paper", 0.75, -17), ("pop", 1.25, -15)]},
     "hourglass": {"kind": ICON, "re": r"सालों तक|सालों बाद|बरसों|वर्षों तक|वर्षों बाद|सदियों|दशकों|इंतज़ार|इंतजार|"
                   r"धीरे-धीरे", "score": 2.0, "secs": 2.8, "sounds": [("sand", 0.2, -16), ("chime", 2.0, -20)]},
-    "scales": {"kind": ICON, "re": r"व्यापार|व्यापारी|सौदा|सौदे|क़ीमत|कीमत|तौल|न्याय|इंसाफ़|इंसाफ|कारोबार|मोलभाव",
+    "scales": {"kind": ICON, "re": r"सौदा|सौदे|क़ीमत|कीमत|तौल|न्याय|इंसाफ़|इंसाफ|मोलभाव",  # v5.1: a trader is not a scale
                "score": 2.2, "secs": 2.6, "sounds": [("coin", 0.5, -18), ("clank", 1.1, -22)]},
     "scroll": {"kind": ICON, "re": r"फ़रमान|फरमान|चिट्ठी|चिट्ठियाँ|ख़त|\bखत\b|संदेश|हुक्मनामा|हुक्म|आदेश दिया|घोषणा",
                "score": 2.4, "secs": 2.8, "sounds": [("paper", 0.15, -14), ("swoosh_low", 0.25, -20)]},
@@ -135,6 +135,10 @@ def parse_count(text: str) -> dict | None:
     return None
 
 
+# v5.1: icons that read as clutter on their own; the army still shows through the counter ("एक लाख सैनिक")
+ALONE_OFF = {"army"}
+
+
 def detect(text: str, prompt: str = "") -> list[dict]:
     """Asset candidates for one scene: [{'asset','kind','score','anchor','label'}], best first."""
     raw = str(text or "")
@@ -145,6 +149,8 @@ def detect(text: str, prompt: str = "") -> list[dict]:
         out.append({"asset": "counter", "kind": ICON, "score": ASSETS["counter"]["score"], "anchor": cnt["anchor"],
                     "label": cnt["noun"] if cnt["noun"] and cnt["noun"] in raw else "", "count": cnt})
     for k, rx in _COMPILED.items():
+        if k in ALONE_OFF:
+            continue
         m = rx.search(clean)
         if not m:
             continue

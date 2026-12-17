@@ -72,6 +72,7 @@ width = 1080
 height = 1920
 fps = 30
 crf = 18
+max_mbps = 16                          # v5.1: bit-rate ceiling for the final History video (0 = none); about 120 MB a minute
 transition_seconds = 0.30
 scene_gap_seconds = 0.12               # breath between scenes (edge-tts silence is trimmed)
 punch_in_after_seconds = 3.6           # longer scenes cut to a tighter crop halfway
@@ -103,7 +104,7 @@ wikipedia_fallback = true              # v4.4: Gemini search busy or used up -> 
 target_seconds = 55
 min_seconds = 45
 max_seconds = 62
-scenes = 12                            # one picture each; longer scenes get extra camera cuts
+scenes = 16                            # v5.1: one picture each (was 12), so no picture is reused 4 times
 smooth = true                          # a last read-aloud pass so every line follows the one before
 detail_lock = true                     # v5.0: checks each small detail (dates, objects, signals); tales are said as tales
 
@@ -197,6 +198,8 @@ ai_director = true            # 1 free call per video when the plan has no "expl
 # v5.0: when the hook asks a question it stays at the top until the last scene; numbers stay at the
 # top as they are said (at least two, at most four chips). Words are copied from the narration.
 question_header = true
+question_header_seconds = 0            # v5.1: 0 = the question shows big in the hook, then leaves the screen
+keyword_popups = false                 # v5.1: a keyword pop-up repeated the caption words; off
 fact_bar = true
 
 # v3.8: the AUTO button / `python -m studio.pipeline auto`
@@ -244,5 +247,6 @@ max_weather = 4      # scenes with a weather or atmosphere layer
 # scroll, seal, crown, ship, army, magnifier, prison bars, quill, temple bell, myth/truth stamp,
 # coins, petals, arrows, sword slash, cannon blast, heartbeat). Each at most once per video.
 max_assets = 5
+icons_avoid_people = true              # v5.1: no icon in a scene with a person, a name card or a date card
 edit_moves = true    # quick push-ins on the words where the story turns, and one flashback grade
 max_punches = 4

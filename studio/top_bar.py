@@ -1,8 +1,8 @@
 """v5.0 Top bar (History): the question header and the stacking fact bar.
 
-  question header  when the hook asks a question, a small header keeps that question at the top of
-                   the screen after the hook title has gone, so the viewer always knows what they
-                   are waiting for; it flips away when the last scene (the answer) starts
+  question header  when the hook asks a question, a small header can keep that question at the top
+                   for [explainer] question_header_seconds after the hook title has gone (v5.1: 0 by
+                   default, so the question shows big in the hook and then leaves the screen clear)
   fact bar         numbers stay at the top as they are said ("5 लाख सैनिक · 26 साल"), building up a
                    small file of the story; at least two numbers in the video, at most four chips
 
@@ -106,13 +106,16 @@ def build(plan: dict, scenes: list[dict], rc: dict, cfg: dict | None = None, *, 
             cues.append({"path": synth[name], "start": max(0.0, start), "gain_db": gain + sfx_db, "kind": "effect"})
 
     q = question_text(plan) if ec.get("question_header", True) and len(scenes) >= 3 else ""
+    # v5.1: the hook title already shows the question big for the first seconds; a small copy that stayed
+    # for the whole video read as clutter. 0 = hide it after the hook; a number keeps it that many seconds.
+    hold = float(ec.get("question_header_seconds", 0) or 0)
     row_y = 0.030
-    if q and last_start - hook_end > 6:
+    if q and hold > 0 and last_start - hook_end > 6:
         fs = round(46 * z)
         w = min(W - 120 * z, text_width(q, fs) + 70 * z)
         h = fs * 1.5
         x, y = round((W - w) / 2), round(H * row_y)
-        a, b = hook_end + 0.15, last_start + 0.25
+        a, b = hook_end + 0.15, min(last_start + 0.25, hook_end + 0.15 + max(1.5, hold))
         flip = r"\t(" + str(int((b - a - 0.3) * 1000)) + "," + str(int((b - a) * 1000)) + r",\frx90)"
         cv.ev(20, a, b, "XPanel", rf"\an7\pos({x},{y})\p1\bord{max(1, round(2 * z))}\3c{GOLD}\3a&H40&\shad0"
               rf"\1c{INK}\1a&H40&\fscy0\t(0,220,\fscy100){flip}", rrect(w, h, h / 2) + r"{\p0}")

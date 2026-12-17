@@ -35,9 +35,15 @@ def test_question_header_and_fact_chips():
           {"audio": {"duration": 5, "words": W("जवाब यह है")}}]
     chips = [c["text"] for c in top_bar.number_chips(sc, 3.0)]
     assert chips == ["डेढ़ सौ संतरी", "पाँच लाख सैनिक", "26 साल"]  # no "दो लोग", no bare year
-    tb = top_bar.build({"hook_overlay": "शाइस्ता खान कैसे बचा"}, sc, {"width": 1080, "height": 1920})
+    # v5.1: by default the question shows big in the hook only; the small header is opt-in, for a few seconds
+    off = top_bar.build({"hook_overlay": "शाइस्ता खान कैसे बचा"}, sc, {"width": 1080, "height": 1920})
+    assert not off["question"] and len(off["chips"]) == 3
+    assert not any("शाइस्ता खान कैसे बचा?" in ln for ln in off["events"])
+    cfg = {"explainer": {"question_header_seconds": 4}}
+    tb = top_bar.build({"hook_overlay": "शाइस्ता खान कैसे बचा"}, sc, {"width": 1080, "height": 1920}, cfg)
     assert tb["question"].endswith("?") and len(tb["chips"]) == 3 and tb["tag_lane"] > 0.075
-    assert any("शाइस्ता खान कैसे बचा?" in ln for ln in tb["events"])
+    q = [ln for ln in tb["events"] if "शाइस्ता खान कैसे बचा?" in ln]
+    assert q and all(",0:00:07.15," in ln for ln in q)  # ends 4 s after the 3 s hook, not at the answer
     none = top_bar.build({"hook": "यह कहानी है"}, sc[:2], {"width": 1080, "height": 1920})
     assert not none["question"] and not none["chips"] and not none["events"]
 

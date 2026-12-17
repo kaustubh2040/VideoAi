@@ -29,11 +29,19 @@ def nvenc_ok() -> bool:
         return False
 
 
-def encoder(final=False, crf=18):
+def encoder(final=False, crf=18, max_mbps: float = 0):
+    """max_mbps (v5.1, final file only): a ceiling on the bit rate. Film grain made the History master
+    about 66 Mbps (500 MB a minute); YouTube re-encodes to far less, so a 16 Mbps ceiling keeps the
+    picture and cuts the upload to about a quarter. 0 = no ceiling."""
+    cap = []
+    if final and max_mbps and float(max_mbps) > 0:
+        m = float(max_mbps)
+        cap = ["-maxrate", f"{m:g}M", "-bufsize", f"{2 * m:g}M"]
     if nvenc_ok():
         return ["-c:v", "h264_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr",
-                "-cq", str(crf if final else crf - 2), "-b:v", "0"]
-    return ["-c:v", "libx264", "-preset", "slow" if final else "veryfast", "-crf", str(crf if final else crf - 3)]
+                "-cq", str(crf if final else crf - 2), "-b:v", "0", *cap]
+    return ["-c:v", "libx264", "-preset", "slow" if final else "veryfast", "-crf", str(crf if final else crf - 3),
+            *cap]
 
 
 # ---------------------------------------------------------------- scene clips
@@ -635,7 +643,8 @@ def assemble(folder: Path, scenes: list[dict], hook: str, rc: dict, music: Path 
         vlabel = f"[w{k}]"
     vchain.append(f"{vlabel}ass=captions.ass[v]")
     cmd += ["-filter_complex", f"{';'.join(vchain)};{';'.join(parts)}", "-map", "[v]", "-map", "[a]",
-            "-t", f"{total:.3f}", "-r", fps, *encoder(True, crf), "-profile:v", "high", "-pix_fmt", "yuv420p",
+            "-t", f"{total:.3f}", "-r", fps, *encoder(True, crf, float(rc.get("max_mbps", 16) or 0)),
+            "-profile:v", "high", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-movflags", "+faststart", "final_video.mp4"]
     try:
         run(cmd, cwd=folder)

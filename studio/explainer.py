@@ -297,7 +297,8 @@ def plan_beats(cfg, plan: dict, folder: Path | None = None, *, card_ok: bool = F
     if cache and cache.is_file():
         try:
             data = json.loads(cache.read_text(encoding="utf-8"))
-            if data.get("narration") == sig and data.get("card_ok") == card_ok:
+            if data.get("narration") == sig and data.get("card_ok") == card_ok \
+                    and data.get("keywords") == bool(ec.get("keyword_popups", False)):
                 return data
         except (OSError, ValueError):
             pass
@@ -331,6 +332,9 @@ def plan_beats(cfg, plan: dict, folder: Path | None = None, *, card_ok: bool = F
             else:
                 rejected += 1
         cands += rule_beats(s, i, len(scenes), card_ok=card_ok)
+        if not ec.get("keyword_popups", False):
+            # v5.1: a keyword pop-up shows the same words as the caption at the same moment: text twice
+            cands = [b for b in cands if b.get("type") != "keyword"]
         if cands:
             chosen[str(i)] = cands
     # Budget: spread across the video, strongest kinds first, never scene 1 (hook) unless it is long.
@@ -353,7 +357,7 @@ def plan_beats(cfg, plan: dict, folder: Path | None = None, *, card_ok: bool = F
         if second and best["type"] in ("date", "stat", "source", "legend"):
             beats.append(second[0])
         final[str(i)] = beats
-    data = {"narration": sig, "card_ok": card_ok, "beats": final, "rejected_ungrounded": rejected,
+    data = {"narration": sig, "card_ok": card_ok, "keywords": bool(ec.get("keyword_popups", False)), "beats": final, "rejected_ungrounded": rejected,
             "source": sorted({b.get("origin", "") for v in final.values() for b in v})}
     if cache:
         try:

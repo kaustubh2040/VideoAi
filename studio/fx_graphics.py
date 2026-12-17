@@ -82,6 +82,13 @@ def map_size(W: int) -> int:
     return round(W * MAP_SIZE)
 
 
+def place_label(p: dict) -> str:
+    """v5.1: the place as spoken, with the spoken year when the map took that scene ("पुणे • 1663")."""
+    name = str(p.get("name", "")).strip()
+    year = str(p.get("year", "")).strip()
+    return f"{name} • {year}" if name and year else name
+
+
 def map_events(cv: Canvas, a: float, b: float, places: list[dict], *, route: bool = False,
                caption: str = "", pos: tuple[int, int] | None = None, size: int | None = None) -> None:
     """places: [{'name','lat','lon','kind'}] (1 = pin, 2 with route=True = journey).
@@ -166,7 +173,7 @@ def map_events(cv: Canvas, a: float, b: float, places: list[dict], *, route: boo
                       rf"\an7\pos({round(px)},{round(py)})\p1\1a&HFF&\bord{max(2, round(3 * z))}\3c{GOLD}\shad0"
                       rf"\fscx20\fscy20\t(0,800,\fscx100\fscy100\3a&HFF&)", circle(70 * z) + r"{\p0}")
         # label: the place name exactly as spoken
-        label = _safe(p.get("name", ""), 24)
+        label = _safe(place_label(p), 30)
         if label:
             fs = round(max(48 * cv.z, 62 * z))  # readable on a phone even on the small card
             tw = text_width(label, fs) + 36 * cv.z

@@ -64,6 +64,8 @@ def _style_prompt(cfg, plan, s):
         prompt = f"{s['shot']} shot: {prompt}"
     if plan.get("period"):
         prompt = f"{prompt}. Historically accurate for {plan['period']}"
+    if s.get("setting"):  # v5.1: the real place, checked by the detail lock (Lal Mahal, not a tent camp)
+        prompt = f"{prompt}. Location (checked): {s['setting']}"
     era = era_look.era_line(plan, s.get("narration", ""))
     if era and cfg.get("images", {}).get("era_look", True):
         prompt = f"{prompt}. {era}"

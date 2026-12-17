@@ -814,14 +814,16 @@ def date_problems(data: dict, notes: str) -> list[str]:
     low = notes.translate(DEVA_DIGITS).lower()
     out = []
     for i, s in enumerate(data.get("scenes") or [], 1):
-        for day, month in spoken_dates(s.get("narration", "")):
+        # v5.1: an on-screen card ("1663 • 5 मार्च") is read as fact too, so its date is checked like a line
+        shown = f"{s.get('narration', '')} {s.get('info_card', '') if isinstance(s.get('info_card'), str) else ''}"
+        for day, month in spoken_dates(shown):
             hi = [h for h, e in HI_MONTHS.items() if e == month]
             pats = [rf"\b{day}(?:st|nd|rd|th)?\s+{month}", rf"{month}\s+{day}\b"] + \
                    [rf"(?<!\d){day}\s+{h}" for h in hi] + \
                    [rf"{w}\s+{h}" for w, n in HI_DAYS.items() if n == day for h in hi]
             if not any(re.search(p, low) for p in pats):
-                out.append(f"FACT: scene {i} says the date '{day} {month}', which is not in the research notes; "
-                           "remove the exact day or use the documented one")
+                out.append(f"FACT: scene {i} says or shows the date '{day} {month}', which is not in the research "
+                           "notes; remove the exact day (from the line and its card) or use the documented one")
     return out
 
 
@@ -842,11 +844,15 @@ def detail_lock(cfg, data: dict, notes: dict | None = None, log=print) -> dict:
         return data
     lang = cfg["channel"].get("language", "Hindi")
     note_text = (notes or {}).get("notes", "") if isinstance(notes, dict) else ""
+    cards = [s.get("info_card", "") if isinstance(s.get("info_card"), str) else "" for s in scenes]
     user = f"""Research notes (trusted, but may mix fact and legend):
 {note_text[:5000] or '(none)'}
 
 {lang} narration of a history Short, one line per scene:
 {json.dumps(lines, ensure_ascii=False)}
+
+On-screen cards, one per scene ("" = no card):
+{json.dumps(cards, ensure_ascii=False)}
 
 1. List EVERY specific detail in these lines: exact dates and days, numbers and amounts, named objects, hidden
    tools, hiding places, signals, disguises, quotes, and minor named people. For each, decide 'documented',
@@ -858,8 +864,12 @@ def detail_lock(cfg, data: dict, notes: dict | None = None, log=print) -> dict:
    - unknown details are removed and replaced with a general phrase ('उस रात', 'कुछ औज़ार', 'एक इशारा').
    Keep exactly {len(lines)} lines in the same order, keep the story flowing, keep about the same length, keep
    every name, and add NO new fact, name, date or number.
+3. Cards: return each card exactly as given if every detail in it (dates above all) is documented, otherwise "".
+4. Settings: for each line, where that moment really happened, in a few plain English words for a picture
+   ("Lal Mahal, a brick mansion in Pune", "Mughal army camp outside a fort"), only when documented; else "".
+   This is the place's real kind (palace, fort, camp, river bank), so pictures do not show tents for a palace.
 Return JSON: {{"details": [{{"line": 1, "detail": "...", "status": "documented|story|unknown", "why": "..."}}],
-"lines": ["..."]}}"""
+"lines": ["..."], "cards": ["..."], "settings": ["..."]}}"""
     try:
         res, sources, label = llm.generate(cfg, DETAIL_SYS, user, want_json=True,
                                            search=cfg["llm"].get("gemini_search_grounding", True), log=log,
@@ -875,6 +885,7 @@ Return JSON: {{"details": [{{"line": 1, "detail": "...", "status": "documented|s
     out = json.loads(json.dumps(data, ensure_ascii=False))
     out["_detail_lock"] = {"provider": label, "checked": len(details), "weak": len(weak),
                            "details": details, "sources": sources or [], "applied": False}
+    _lock_cards_and_settings(out, res, cards, log)
     if not weak:
         log(f"  detail check: {len(details)} detail(s), all documented")
         return out
@@ -897,6 +908,30 @@ Return JSON: {{"details": [{{"line": 1, "detail": "...", "status": "documented|s
     log(f"  detail check: {len(weak)} of {len(details)} detail(s) were tales or unconfirmed and are now "
         "said as tales or removed")
     return candidate
+
+
+def _lock_cards_and_settings(out: dict, res: dict, cards: list[str], log=print) -> None:
+    """v5.1: a card with an unconfirmed detail is removed (never rewritten: no new facts), and each scene
+    gets the checked real place, which the picture prompt then follows (a palace is not drawn as tents)."""
+    scenes = out.get("scenes") or []
+    new_cards = res.get("cards")
+    dropped = 0
+    if isinstance(new_cards, list) and len(new_cards) == len(scenes):
+        for s, old, new in zip(scenes, cards, new_cards):
+            if old and isinstance(new, str) and not new.strip():
+                s["info_card"] = ""
+                dropped += 1
+    settings = res.get("settings")
+    placed = 0
+    if isinstance(settings, list) and len(settings) == len(scenes):
+        for s, st in zip(scenes, settings):
+            st = re.sub(r"\s+", " ", st).strip(" .") if isinstance(st, str) else ""
+            if 3 <= len(st) <= 90 and not re.search(r"[<>{}\\]|https?:", st):
+                s["setting"] = st
+                placed += 1
+    out.setdefault("_detail_lock", {}).update({"cards_dropped": dropped, "settings": placed})
+    if dropped or placed:
+        log(f"  detail check: {dropped} card(s) with unconfirmed details removed; {placed} scene(s) get the checked place")
 
 
 def plan_rank(score: float, hard: list, review: dict) -> float:

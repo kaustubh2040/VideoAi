@@ -199,6 +199,9 @@ def plan(plan_doc: dict, scenes: list[dict], template: dict | None, *, cfg: dict
         if places and not last:
             route = len(places) >= 2 and bool(MOVE.search(text))
             anchor = places[0]["name"]
+            year_here = YEAR_RE.findall(text.translate(_DEV))
+            if year_here and not route:  # v5.1: "पुणे • 1663", so the year is not lost to the map
+                places = [{**places[0], "year": year_here[0]}] + places[1:]
             cands.append({"type": "route" if route else "map", "scene": i + 1, "score": 3.2 if route else 2.6,
                           "places": places[:2] if route else places[:1], "anchor": anchor,
                           "at": s0 + _word_time(words, anchor, 0.25)})
@@ -227,6 +230,10 @@ def plan(plan_doc: dict, scenes: list[dict], template: dict | None, *, cfg: dict
         if prefer_maps and c["type"] in ("map", "route"):
             c["score"] += 0.8
     max_assets = int(ec.get("max_assets", 5))
+    strong = {"date", "stat", "quote", "source", "callout", "versus", "place"}
+    strong_beat_scenes = {int(k) for k, v in beats.items() if any(b.get("type") in strong for b in v)}
+    face_scenes = {i + 1 for i, ps in enumerate(pscenes[:len(scenes)]) if ps.get("has_main_character")} \
+        if ec.get("icons_avoid_people", True) else set()
     chosen, used_graphic_scenes, weather_scenes = [], set(), set()
     busy: list[tuple[float, float]] = []
     fx_busy: list[tuple[float, float]] = []  # particle overlays and screen effects of assets
@@ -243,6 +250,8 @@ def plan(plan_doc: dict, scenes: list[dict], template: dict | None, *, cfg: dict
             if c["kind"] == asset_library.ICON:
                 if c["scene"] in used_graphic_scenes or c["scene"] in avoid_scenes:
                     continue
+                if c["scene"] in strong_beat_scenes or c["scene"] in face_scenes:
+                    continue  # v5.1: the date/name card keeps its scene, and icons never sit on a person
                 a = max(c["at"] - 0.1, settle, hook_end + 0.15)
                 b = min(a + secs, s1 + 0.6 if c["scene"] < len(scenes) else s1 - 0.06, total - 0.3)
                 if b - a < 1.6 or any(not (b <= x0 or a >= x1) for x0, x1 in busy):
@@ -353,7 +362,7 @@ def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | Non
     """Decide + render: ASS events, overlay clips, sound cues. Never raises (returns empty on failure)."""
     folder = Path(folder)
     W, H, fps = int(rc.get("width", 1080)), int(rc.get("height", 1920)), int(rc.get("fps", 30))
-    sig = hashlib.sha1(json.dumps(["v4.3", [s.get("narration", "") for s in plan_doc.get("scenes", [])],
+    sig = hashlib.sha1(json.dumps(["v5.1", [s.get("narration", "") for s in plan_doc.get("scenes", [])],
                                    [round(float(s["audio"]["duration"]), 3) for s in scenes],
                                    (template or {}).get("name"), sorted(avoid_scenes),
                                    (cfg or {}).get("effects", {})], ensure_ascii=False, default=str).encode()).hexdigest()[:16]
@@ -425,7 +434,7 @@ def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | Non
                     if look not in ("atlas", "parchment"):
                         from . import era_look
                         look = ("parchment" if (template or {}).get("name") in PARCHMENT_LOOKS
-                                or era_look.era_key(plan) in era_look.OLD_ERAS else "atlas")
+                                or era_look.era_key(plan_doc) in era_look.OLD_ERAS else "atlas")
                     length = round(b - a + 0.2, 2)
                     key = hashlib.sha1(json.dumps([it["places"], kind, length, look, W, H, fps, "v5.0"],
                                                   ensure_ascii=False, default=str).encode()).hexdigest()[:10]
@@ -601,9 +610,14 @@ def graphic_events(fx: dict | None, scenes: list[dict], rc: dict, log=print) -> 
                     x, y, cost = layout.best_spot(W, H, ws, hs, boxes)
                     if layout.face_cover(x, y, ws, hs, W, H, boxes) < 0.04:
                         break
+                if layout.face_cover(x, y, ws, hs, W, H, boxes) >= 0.04:
+                    it["dropped"] = "face"  # v5.1: an icon is optional; a face is not something to cover
+                    it["covers_face"] = False
+                    log(f"  icon '{it.get('asset')}' in scene {it.get('scene')} left out: it would cover a face")
+                    continue
                 asset_library.draw(cv, it, a, b, x, y, scale)
                 it["placed"] = [x, y, ws, hs]
-                it["covers_face"] = layout.face_cover(x, y, ws, hs, W, H, boxes) >= 0.04
+                it["covers_face"] = False
             elif kind == "evidence":
                 evidence_stamp(cv, it, b)
                 it["placed"] = [round(W * 0.47), round(H * 0.5), round(W * 0.46), round(H * 0.12)]
@@ -627,7 +641,7 @@ def stage_labels(cv, it: dict, b: float) -> None:
     st = it["stage"]
     z = cv.z
     for k, (p, (px, py)) in enumerate(zip(it["places"], st["screen"])):
-        label = explainer._safe(p.get("name", ""), 24)
+        label = explainer._safe(fx_graphics.place_label(p), 30)
         if not label:
             continue
         t0 = max(st["pin_times"][min(k, len(st["pin_times"]) - 1)] + 0.25, st["still_from"])

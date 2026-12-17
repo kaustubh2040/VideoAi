@@ -1,7 +1,16 @@
-# Local Shorts Studio v5.0
+# Local Shorts Studio v5.1
 
 Makes finished, upload-ready YouTube Shorts (Hindi history / mysteries by default) on your own Windows PC,
 using free AI services: research, fact-checked script, images, narration, motion, captions, music and QA.
+
+**New in v5.1: a cleaner, checked History video** ([notes](docs/RELEASE_v5.1.md)): the full-screen map now
+really shows (v5.0 fell back to the small corner map), and the spoken year rides on its place name
+("पुणे • 1663"). Icons never sit on a person and never take the scene of a name or date card; a trader no longer
+gets a pair of scales and there is no bare "army" icon. No pop-up repeats the words of the caption. The hook
+question shows big at the start and then leaves the screen clear. History videos use 16 pictures instead of 12.
+The final file has a 16 Mbps ceiling (about 120 MB a minute instead of about 500 MB). The fact check now also
+checks dates on the on-screen cards and the real place of each scene, so pictures show a palace when the story
+happened in one.
 
 **New in v5.0: the look of the best channels** ([notes](docs/RELEASE_v5.0.md)): **History**: every date and
 small detail must come from the research before the voice is recorded, a new framing about every 2 seconds, a

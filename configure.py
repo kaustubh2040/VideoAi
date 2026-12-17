@@ -57,23 +57,45 @@ PRESETS = {
 UPGRADE = {  # section: {key: (toml value, force)}; force=True overwrites the old default with --upgrade
     "quality": {"target_seconds": ("40", False), "max_seconds": ("50", True), "fact_check_rounds": ("3", False)},
     "images": {"scenes": ("10", True), "era_look": ("true", False)},
-    "render": {"synth_music": ("true", False)},
+    "render": {"synth_music": ("true", False), "max_mbps": ("16", False)},
     "script": {"target_seconds": ("55", False), "min_seconds": ("45", False), "max_seconds": ("62", False),
-               "scenes": ("12", False), "smooth": ("true", False),
+               "scenes": ("16", False), "smooth": ("true", False),
                "detail_lock": ("true", False)},
     "shots": {"enabled": ("true", False), "split_seconds": ("3.0", False), "three_shot_seconds": ("5.4", False),
               "max_zoom": ("1.9", False), "max_hold": ("3.2", False)},
     "effects": {"map_stage": ("true", False), "map_look": ('"auto"', False), "evidence_card": ("true", False),
-                "hook_drone": ("true", False), "era_grade": ("true", False)},
+                "hook_drone": ("true", False), "era_grade": ("true", False),
+                "icons_avoid_people": ("true", False)},
     "motion": {"alive": ("true", False), "blink": ("true", False)},
     "intel": {"ai_vision": ("true", False)},
     "explainer": {"enabled": ("true", False), "max_beats": ("8", False), "ai_director": ("true", False),
-                  "question_header": ("true", False), "fact_bar": ("true", False)},
+                  "question_header": ("true", False), "fact_bar": ("true", False),
+                  "question_header_seconds": ("0", False), "keyword_popups": ("false", False)},
     "auto": {"ai_motion_masks": ("true", False), "local_motion_masks": ("true", False),
              "auto_fix_length": ("true", False), "daily_uses_auto": ("true", False)},
     "trends": {"enabled": ("true", False), "geo": ('"IN"', False), "trend_videos_per_day": ("1", False),
                "max_items": ("20", False)},
 }
+
+
+# v5.1: values that only change when the file still holds the old default (a value you chose stays)
+BUMPS = {("script", "scenes"): ("12", "16")}
+
+
+def bump_defaults(lines) -> list[str]:
+    changed = []
+    for (sec, key), (old, new) in BUMPS.items():
+        start, end = section_span(lines, sec)
+        if start is None:
+            continue
+        for i in range(start + 1, end):
+            m = re.match(rf"^(\s*{re.escape(key)}\s*=\s*)([^#]*?)(\s*(#.*)?)$", lines[i])
+            if m:
+                if m.group(2).strip() == old:
+                    lines[i] = f"{key} = {new}{m.group(3) or ''}"
+                    changed.append(f"[{sec}] {key} = {new}")
+                break
+    return changed
 
 
 def toml_str(s: str) -> str:
@@ -142,6 +164,8 @@ def main():
         for sec, kv in UPGRADE.items():
             for k, (v, _force) in kv.items():
                 set_key(lines, sec, k, v, False)
+        for c in bump_defaults(lines):
+            print(f"  {c} (new default)")
         if lines != before:
             save(lines)
         return
@@ -155,6 +179,8 @@ def main():
             for k, (v, force) in kv.items():
                 if set_key(lines, sec, k, v, force):
                     print(f"  [{sec}] {k} = {v}")
+        for c in bump_defaults(lines):
+            print(f"  {c} (new default)")
     if a.preset:
         p = PRESETS[a.preset]
         for k in ("niche", "audience", "visual_style"):
