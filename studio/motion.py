@@ -192,7 +192,7 @@ def _camera(motion, t, opening):
     e = (1 - math.cos(math.pi * t)) / 2
     a = 0.14 if opening else 0.085
     if motion == "zoom_out":
-        return 1 + a - a * e, 0.0, 0.0
+        return 1 + a - a * e, -0.3 + 0.3 * e, 0.0
     if motion == "pan_left":
         return 1.07, 0.9 - 1.8 * e, 0.0
     if motion == "pan_right":
@@ -205,7 +205,8 @@ def _camera(motion, t, opening):
         return 1 + a * e, 0.8 * e, -0.1 * e
     if motion == "drift_right":
         return 1 + a * e, -0.8 * e, -0.1 * e
-    return 1 + a * e, 0.0, -0.15 * e  # zoom_in with a slight tilt up
+    # zoom_in with a slight tilt up and (v5.0) a small sideways slide, so near and far layers separate
+    return 1 + a * e, 0.3 * e, -0.15 * e
 
 
 # ---------------------------------------------------------------- render
@@ -236,6 +237,70 @@ def subject_protection(img: np.ndarray, enabled: bool = True) -> np.ndarray:
     except Exception:
         return np.zeros((h, w), np.float32)
     return mask
+
+
+def find_faces(img: np.ndarray) -> list[tuple[int, int, int, int]]:
+    """Face boxes (x, y, w, h) in image pixels; empty when none can be found (art is often hard)."""
+    try:
+        cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+        if cascade.empty():
+            return []
+        h, w = img.shape[:2]
+        factor = min(1.0, 480.0 / max(w, h))
+        gray = cv2.cvtColor(cv2.resize(img, None, fx=factor, fy=factor), cv2.COLOR_BGR2GRAY)
+        found = cascade.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=4, minSize=(20, 20))
+        return [tuple(int(v / factor) for v in f) for f in found]
+    except Exception:
+        return []
+
+
+def find_eyes(img: np.ndarray, faces) -> list[tuple[float, float, float, float]]:
+    """v5.0: eye boxes (cx, cy, w, h) inside the larger faces, for blinking. Two per face at most."""
+    out = []
+    try:
+        cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_eye.xml")
+        if cascade.empty():
+            return []
+        W = img.shape[1]
+        for x, y, fw, fh in faces:
+            if fw < W * 0.07:
+                continue  # too small to see a blink
+            top = img[y:y + int(fh * 0.58), x:x + fw]
+            gray = cv2.cvtColor(top, cv2.COLOR_BGR2GRAY)
+            eyes = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=6,
+                                            minSize=(max(6, fw // 10), max(6, fw // 10)), maxSize=(fw // 2, fw // 2))
+            eyes = sorted(eyes, key=lambda e: -e[2])[:2]
+            if len(eyes) == 2 and abs(eyes[0][1] - eyes[1][1]) < fh * 0.12:
+                for ex, ey, ew, eh in eyes:
+                    out.append((x + ex + ew / 2, y + ey + eh * 0.55, ew * 0.9, eh * 0.55))
+    except Exception:
+        return []
+    return out
+
+
+def alive_maps(canvas: np.ndarray, depth: np.ndarray, faces, eyes):
+    """v5.0 cut-out life: a near-layer mask (the people in front) and a soft mask per eye."""
+    Hc, Wc = depth.shape
+    near = np.clip((depth - 0.55) / 0.25, 0, 1).astype(np.float32)
+    near = cv2.GaussianBlur(near, (0, 0), max(6, Wc * 0.012))
+    for x, y, fw, fh in faces:  # a face is always part of the living layer
+        cv2.rectangle(near, (x, y), (x + fw, y + int(fh * 2.2)), 1.0, -1)
+    near = cv2.GaussianBlur(near, (0, 0), max(6, Wc * 0.01))
+    eye_mask = np.zeros((Hc, Wc), np.float32)
+    for cx, cy, ew, eh in eyes:
+        cv2.ellipse(eye_mask, (int(cx), int(cy)), (int(ew / 2), int(eh / 2)), 0, 0, 360, 1.0, -1)
+    if eyes:
+        eye_mask = cv2.GaussianBlur(eye_mask, (0, 0), max(1.5, eyes[0][2] * 0.08))
+    return near, eye_mask
+
+
+def blink_amount(tsec: float, seed: int) -> float:
+    """0 = open, 1 = shut. A blink every 3 to 5 seconds, 0.16 s long."""
+    period = 3.0 + (seed % 7) * 0.3
+    ph = (tsec + (seed % 13) * 0.21) % period
+    if ph > 0.16:
+        return 0.0
+    return math.sin(math.pi * ph / 0.16)
 
 
 def render_scene(img_path: Path, out: Path, seconds: float, motion: str, fx: list[str], W: int, H: int,
@@ -272,8 +337,26 @@ def render_scene(img_path: Path, out: Path, seconds: float, motion: str, fx: lis
         edge = cv2.resize(edge, (Wc, Hc), interpolation=cv2.INTER_LINEAR)
         edge = cv2.GaussianBlur(edge, (0, 0), 11).astype(np.float32) / 255.0
         protection = np.maximum(protection, np.clip(edge * 0.85, 0, 0.8))
-    # Apply protection once per still, not once per rendered frame.
-    depth = 0.5 + (depth - 0.5) * (1.0 - protection * 0.95)
+    # v5.0: stretch the depth to its full range, so every picture gets a clear near and far layer
+    lo, hi = np.percentile(depth, (3, 97))
+    if hi - lo > 0.05:
+        depth = np.clip((depth - lo) / (hi - lo), 0.0, 1.0).astype(np.float32)
+    # Apply protection once per still, not once per rendered frame. v5.0: a protected face keeps the
+    # depth of its own surroundings (it moves rigidly as part of the near layer) instead of being
+    # pushed back to the middle, which is why the old camera looked flat on people.
+    local = cv2.GaussianBlur(depth, (0, 0), max(20, Wc * 0.04))
+    depth = depth * (1.0 - protection * 0.95) + local * protection * 0.95
+    alive = bool(mc.get("alive", True))
+    faces = find_faces(canvas) if alive else []
+    eyes = find_eyes(canvas, faces) if alive and mc.get("blink", True) else []
+    near, eye_mask = alive_maps(canvas, depth, faces, eyes) if alive else (None, None)
+    crowd = len(faces) >= 3  # a crowd or an army: a gentle marching bob instead of one person breathing
+    eye_top = {}
+    if eyes:  # where each eye samples its lid from when it shuts
+        lid = np.zeros_like(eye_mask)
+        for cx_, cy_, ew, eh in eyes:
+            cv2.ellipse(lid, (int(cx_), int(cy_)), (int(ew / 2), int(eh / 2)), 0, 0, 360, float(eh * 0.9), -1)
+        eye_top["lift"] = cv2.GaussianBlur(lid, (0, 0), max(1.5, eyes[0][2] * 0.08))
     fx = [f for f in (fx or []) if f in FX_NAMES]
     fm = fire_mask(canvas) if "fire" in fx else None
     if fm is not None and fm.mean() < 0.001:
@@ -284,7 +367,7 @@ def render_scene(img_path: Path, out: Path, seconds: float, motion: str, fx: lis
     n = max(2, int(round(seconds * fps)))
     ys, xs = np.mgrid[0:H, 0:W].astype(np.float32)
     cx, cy = Wc / 2, Hc / 2
-    par = min(0.75, max(0.0, float(mc.get("parallax_strength", 0.55))))
+    par = min(1.2, max(0.0, float(mc.get("parallax_strength", 0.8))))
     phase = 0.045 * ys + 2.0 * np.sin(0.021 * xs)
     gs = float(mc.get("grain", 5.0))
     grain = []
@@ -328,10 +411,26 @@ def render_scene(img_path: Path, out: Path, seconds: float, motion: str, fx: lis
             by = cy + offy + (ys - H / 2) / z
             d = cv2.remap(depth, bx, by, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT) - 0.5
             # near pixels (d>0) move more with the camera and grow faster on push-ins
-            k = 0.38 * par
+            k = 0.5 * par
             zz = z ** (1 + 0.8 * par * d) if z != 1 else 1.0
             mx = cx + offx * (1 + k * d) + (xs - W / 2) / zz
             my = cy + offy * (1 + k * d) + (ys - H / 2) / zz
+            if near is not None:  # v5.0: breathing and a slow sway on the people in front
+                nv = cv2.remap(near, bx, by, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+                if crowd:
+                    bob = np.sin(2 * math.pi * tsec / 0.9 + bx * (6.0 / Wc)) * (Hc * 0.0035)
+                    my = my + bob * nv
+                    mx = mx - (Wc * 0.0025) * math.sin(2 * math.pi * tsec / 3.0) * nv
+                else:
+                    breath = math.sin(2 * math.pi * tsec / 3.6 + seed % 5)
+                    my = my + breath * 0.0035 * (Hc * 0.95 - by) * nv
+                    sway = math.sin(2 * math.pi * tsec / 5.3 + seed % 3)
+                    mx = mx + sway * (Wc * 0.0035) * nv * np.clip((Hc - by) / Hc, 0, 1)
+            if eye_top:
+                bl = blink_amount(tsec, seed)
+                if bl > 0:
+                    lift = cv2.remap(eye_top["lift"], bx, by, cv2.INTER_LINEAR)
+                    my = my - bl * lift
             if fm is not None:
                 fo = cv2.remap(fm, bx, by, cv2.INTER_LINEAR)
                 haze = np.sin(phase + tsec * 9.0) * 2.2 * fo

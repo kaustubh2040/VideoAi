@@ -1,0 +1,4 @@
+south_asia_relief.jpg
+  Cut from Natural Earth "Natural Earth I with Shaded Relief, Land Cover and Water" (NE1_HR_LC_SR_W),
+  longitude 55 to 105 E, latitude 2 S to 42 N, 60 pixels per degree.
+  Made with Natural Earth. Free vector and raster map data @ naturalearthdata.com. Public domain.

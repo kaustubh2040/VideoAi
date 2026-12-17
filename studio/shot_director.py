@@ -25,6 +25,9 @@ OPPOSITE = {"zoom_in": "zoom_out", "zoom_out": "zoom_in", "pan_left": "pan_right
 CLOSE_MOVES = ("zoom_in", "drift_left", "zoom_out", "drift_right", "pan_down")
 # v4.3: shot counts by scene length (a human editor cuts every 1.5 to 3 seconds in a Short)
 PARTS_AT = ((6.0, 4), (4.2, 3), (2.3, 2))
+# v5.0 "fast": the reference Shorts change what is on screen every 1-2 seconds, so no framing lasts much
+# more than about 2 seconds (graphics and labels add more changes on top).
+PARTS_FAST = ((8.4, 6), (6.8, 5), (5.2, 4), (3.6, 3), (2.0, 2))
 
 
 def crop_for(box: list[float], *, min_size: float = 0.52, max_size: float = 0.84, pad: float = 1.45,
@@ -77,7 +80,8 @@ def shot_count(length: float, cfg: dict | None = None) -> int:
         split_at = float(sc.get("split_seconds", 3.0))
         three_at = float(sc.get("three_shot_seconds", 5.4))
         return 1 if length < split_at else (3 if length >= three_at else 2)
-    for at, n in PARTS_AT:
+    table = PARTS_AT if str(sc.get("pace", "fast")).lower() == "live" else PARTS_FAST
+    for at, n in table:
         if length >= at:
             return n
     return 1
@@ -92,8 +96,10 @@ def plan_shots(length: float, words: list[dict], intel: dict | None, motion: str
     picture when the picture has no detail worth a close-up, and `sharp(crop) -> bool` drops a
     close-up that would land on a blurry part of the picture (bokeh, a soft background)."""
     sc = (cfg or {}).get("shots", {})
-    if masked or not sc.get("enabled", True):
+    if not sc.get("enabled", True):
         return [{"start": 0.0, "dur": length, "crop": None, "motion": motion, "label": "full"}]
+    if masked:
+        return masked_punches(length, words, intel, cfg)
     intel = intel or {}
     max_zoom = float(sc.get("max_zoom", 1.9))  # 1/0.52
     min_size = max(0.4, 1 / max_zoom)
@@ -118,7 +124,7 @@ def plan_shots(length: float, words: list[dict], intel: dict | None, motion: str
     useful = []
     for c, label in targets:
         if c[2] - c[0] > 0.86:
-            continue
+            continue  # basically the full frame
         if any(_iou(c, u[0]) > 0.6 for u in useful):
             continue
         if sharp is not None and not _safe_call(sharp, c):
@@ -137,6 +143,20 @@ def plan_shots(length: float, words: list[dict], intel: dict | None, motion: str
             if any(_iou(c, u[0]) > 0.75 for u in useful):
                 continue
             if sharp is not None and not _safe_call(sharp, c):
+                continue
+            useful.append((c, label))
+            if len(useful) >= parts - 1:
+                break
+    if len(useful) < parts - 1 and str(sc.get("pace", "fast")).lower() == "fast":
+        # v5.0: a soft background used to leave a 5-second picture as one shot. A gentle 82% punch-in
+        # stays sharp (it only enlarges 1.2x) and still reads as a new camera set-up.
+        anchor = (intel.get("subject") or {}).get("box") or [0.3, 0.2, 0.7, 0.55]
+        cx, cy = (anchor[0] + anchor[2]) / 2, (anchor[1] + anchor[3]) / 2
+        for size, label, dx in ((0.82, "punch", 0.0), (0.84, "punch_left", -0.06), (0.84, "punch_right", 0.06)):
+            left = min(max(0.0, cx + dx - size / 2), 1 - size)
+            top = min(max(0.0, cy - size / 2), 1 - size)
+            c = [round(left, 4), round(top, 4), round(left + size, 4), round(top + size, 4)]
+            if any(_iou(c, u[0]) > 0.9 for u in useful):
                 continue
             useful.append((c, label))
             if len(useful) >= parts - 1:
@@ -230,3 +250,23 @@ def map_box(box: list[float], crop: list[float] | None) -> list[float] | None:
     if out[2] <= 0.05 or out[0] >= 0.95 or out[3] <= 0.05 or out[1] >= 0.95:
         return None
     return [max(0.0, min(1.0, v)) for v in out]
+
+
+def masked_punches(length: float, words: list[dict], intel: dict | None, cfg: dict | None = None) -> list[dict]:
+    """v5.0: a scene with painted living masks keeps one continuous render (the mask geometry is full-frame),
+    but its long hold is cut into a wide / closer / wide rhythm by cropping the RENDERED clip. Each shot's
+    'punch' is a zoom factor and 'centre' where it looks; the renderer applies it to the finished frames."""
+    sc = (cfg or {}).get("shots", {})
+    if str(sc.get("pace", "fast")).lower() != "fast":
+        return [{"start": 0.0, "dur": length, "crop": None, "motion": "masked", "label": "full"}]
+    parts = shot_count(length, cfg)
+    cuts = cut_points(words, length, parts, min_shot=float(sc.get("min_shot", 1.1)))
+    if not cuts:
+        return [{"start": 0.0, "dur": length, "crop": None, "motion": "masked", "label": "full"}]
+    box = ((intel or {}).get("subject") or {}).get("box") or [0.3, 0.2, 0.7, 0.55]
+    centre = [round((box[0] + box[2]) / 2, 4), round((box[1] + box[3]) / 2, 4)]
+    edges = [0.0, *cuts, length]
+    zooms = (1.0, 1.18, 1.08, 1.24)
+    return [{"start": round(edges[k], 4), "dur": round(edges[k + 1] - edges[k], 4), "crop": None,
+             "motion": "masked", "label": "full" if k == 0 else "punch", "punch": zooms[k % len(zooms)],
+             "centre": centre} for k in range(len(edges) - 1)]

@@ -142,6 +142,29 @@ def multi_shot_clip(shot: dict, out: Path, length: float, W: int, H: int, fps: i
     return sorted(set(used))
 
 
+def punch_cuts(src: Path, out: Path, shots: list[dict], W: int, H: int, fps: int, crf: int):
+    """v5.0: cut one rendered clip into shots; each shot with punch > 1 is a tighter crop of the finished
+    frames (a 'second camera'), centred on the subject. One FFmpeg pass, frame-exact lengths."""
+    graph, labels = [], []
+    n = len(shots)
+    graph.append(f"[0:v]split={n}" + "".join(f"[s{k}]" for k in range(n)))
+    for k, s in enumerate(shots):
+        a, d = float(s["start"]), float(s["dur"])
+        z = max(1.0, float(s.get("punch", 1.0)))
+        cx, cy = (s.get("centre") or [0.5, 0.42])
+        chain = f"[s{k}]trim=start={a:.4f}:duration={d:.4f},setpts=PTS-STARTPTS"
+        if z > 1.001:
+            cw, ch = W / z, H / z
+            x = min(max(0.0, cx * W - cw / 2), W - cw)
+            y = min(max(0.0, cy * H - ch / 2), H - ch)
+            chain += f",crop={cw:.1f}:{ch:.1f}:{x:.1f}:{y:.1f},scale={W}:{H}:flags=lanczos,setsar=1"
+        graph.append(chain + f",fps={fps},format=yuv420p[p{k}]")
+        labels.append(f"[p{k}]")
+    graph.append("".join(labels) + f"concat=n={n}:v=1:a=0[v]")
+    run(["ffmpeg", "-y", "-v", "error", "-i", src, "-filter_complex", ";".join(graph), "-map", "[v]",
+         *encoder(False, crf), "-pix_fmt", "yuv420p", out])
+
+
 def video_clip(src: Path, out: Path, seconds: float, W: int, H: int, fps: int, crf: int):
     vf = (f"scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},"
           f"fps={fps},setsar=1,format=yuv420p")
@@ -470,6 +493,18 @@ def render_clips(folder: Path, scenes: list[dict], rc: dict, workers: int = 3,
         i, shot, length, dest = job
         if shot["kind"] == "video":
             video_clip(shot["src"], dest, length, W, H, fps, crf)
+        elif len(shot.get("shots") or []) > 1 and any("punch" in s for s in shot["shots"]):
+            # v5.0: masked living scene: one continuous render, then punch-in cuts on the finished frames
+            whole = dest.with_name(dest.stem + "_whole.mp4")
+            shot["fx_used"] = still_clip(shot["src"], whole, length, shot.get("motion", "zoom_in"),
+                                         W, H, fps, crf, split_after=0.0, opening=(i == 0),
+                                         fx=shot.get("fx") or [], mc=mc or {}, seed=i * 7 + 3)
+            try:
+                punch_cuts(whole, dest, shot["shots"], W, H, fps, crf)
+                whole.unlink(missing_ok=True)
+            except Exception as exc:
+                print(f"  ! punch-in cuts skipped ({str(exc)[-120:]})")
+                whole.replace(dest)
         elif len(shot.get("shots") or []) > 1:
             shot["fx_used"] = multi_shot_clip(shot, dest, length, W, H, fps, crf, mc or {}, i)
         else:

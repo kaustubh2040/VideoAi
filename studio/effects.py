@@ -29,7 +29,9 @@ import json
 import re
 from pathlib import Path
 
-from . import asset_library, explainer, fx_graphics, gazetteer, particles
+from . import asset_library, explainer, fx_graphics, gazetteer, map_stage, particles
+
+PARCHMENT_LOOKS = {"folk_legend", "mystery_night", "tragedy_emotional"}
 
 FILENAME = "effects_plan.json"
 GRAPHICS = ("map", "route", "clock", "timelapse", "timeline")
@@ -385,6 +387,8 @@ def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | Non
             cues.append(c)
 
     screen: list[dict] = []
+    ecfg = (cfg or {}).get("effects", {})
+    stage_on = bool(ecfg.get("map_stage", True)) and map_stage.available()
     for it in decided["items"]:
         kind, a, b = it["type"], float(it["start"]), float(it["end"])
         try:
@@ -415,13 +419,40 @@ def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | Non
                 shown.append({"type": aid, "group": "asset", "kind": it["kind"], "scene": it["scene"], "start": a,
                               "end": b, "label": it.get("label") or it.get("anchor", ""), "filler": False})
                 continue
-            if kind in ("map", "route"):
+            if kind in ("map", "route") and stage_on:
+                try:  # v5.0: a full-screen map with a camera glide, falls back to the inset card
+                    look = str(ecfg.get("map_look", "auto"))
+                    if look not in ("atlas", "parchment"):
+                        look = "parchment" if (template or {}).get("name") in PARCHMENT_LOOKS else "atlas"
+                    length = round(b - a + 0.2, 2)
+                    key = hashlib.sha1(json.dumps([it["places"], kind, length, look, W, H, fps, "v5.0"],
+                                                  ensure_ascii=False, default=str).encode()).hexdigest()[:10]
+                    out = fx_dir / f"scene{it['scene']:02d}_mapstage_{key}.mp4"
+                    fx_dir.mkdir(exist_ok=True)
+                    cam = map_stage.render(it["places"], length, out, W=W, H=H, fps=fps, route=(kind == "route"),
+                                           look=look)
+                    overlays.append({"path": str(out), "start": a, "end": b, "effect": "map_stage"})
+                    it["stage"] = {"screen": [[round(x), round(y)] for x, y in cam["screen"]],
+                                   "pin_times": [round(a + t, 2) for t in cam["pin_times"]],
+                                   "still_from": round(a + cam["move_end"], 2), "look": look}
+                    cue("swoosh_low", a + 0.05, -15)
+                    cue("paper", a + 0.2, -18)
+                    for t_pin in it["stage"]["pin_times"]:
+                        cue("pop", t_pin, -13)
+                    if kind == "route":
+                        cue("swoosh_low", it["stage"]["pin_times"][0] + 0.1, -17)
+                except Exception as exc:
+                    log(f"  ! full-screen map skipped, using the small map: {str(exc)[:120]}")
+                    it.pop("stage", None)
+            if kind in ("map", "route") and not it.get("stage"):
                 fx_graphics.map_events(cv, a, b, it["places"], route=(kind == "route"))
                 cue("paper", a, -16)
                 cue("pop", a + 0.62, -14)
                 if kind == "route":
                     cue("swoosh_low", a + 0.5, -16)
                     cue("pop", a + 0.55 + min(1.6, max(0.9, (b - a) * 0.45)) + 0.62, -14)
+            elif kind in ("map", "route"):
+                pass
             elif kind == "clock":
                 ticks = fx_graphics.clock_events(cv, a, b, hour=it["hour"], minute=it.get("minute", 0),
                                                  label=it.get("label", ""))
@@ -437,6 +468,7 @@ def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | Non
                 land = fx_graphics.timeline_events(cv, a, b, int(it["year"]), it.get("label", ""),
                                                    other_years=it.get("others"))
                 cue("swoosh_low", a + 0.5, -17)
+                cue("pen", a + 0.35, -20)  # v5.0: a pen drawing the line
                 cue("pop", land, -13)
             elif kind in WEATHER:
                 seed = int(hashlib.sha1(f"{folder.name}{it['scene']}{kind}".encode()).hexdigest()[:6], 16)
@@ -471,6 +503,25 @@ def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | Non
                           "filler": bool(it.get("filler"))})
         except Exception as exc:  # one effect must never stop the video
             log(f"  ! effect {kind} in scene {it.get('scene')} skipped: {str(exc)[:140]}")
+    if ecfg.get("hook_drone", True) and hook_end > 0.5:  # v5.0: a low drone under the hook line
+        cue("drone_dark", 0.0, -27, dur=hook_end + 0.6, loop=True, fade=0.5)
+    if ecfg.get("evidence_card", True):  # v5.0: the real photo lands like evidence, with a stamp
+        off = 0.0
+        for i, sc in enumerate(scenes, 1):
+            dur = float(sc["audio"]["duration"])
+            side = folder / "images" / f"scene_{i:02d}.archival.json"
+            a, b = off + 0.45, min(off + dur - 0.15, off + 0.45 + 2.6)
+            if side.is_file() and b - a > 1.2 and a > hook_end and i not in set(avoid_scenes):
+                text = _scene_text(pscenes[i - 1]) if i - 1 < len(pscenes) else ""
+                years = YEAR_RE.findall(text.translate(_DEV))
+                graphics.append({"type": "evidence", "scene": i, "start": round(a, 2), "end": round(b, 2),
+                                 "year": years[0] if years else ""})
+                cue("paper", a, -18)
+                cue("stamp", a + 0.32, -10)
+                shown.append({"type": "evidence", "scene": i, "start": a, "end": b, "label": "real photo",
+                              "filler": False})
+                break  # one per video, like the photo itself
+            off += dur
     for mv in decided.get("moves") or []:
         screen.append({"type": mv["type"], "start": float(mv["start"]), "end": float(mv["end"])})
         if mv["type"] == "punch":
@@ -511,7 +562,11 @@ def graphic_events(fx: dict | None, scenes: list[dict], rc: dict, log=print) -> 
         kind, a, b = it["type"], float(it["start"]), float(it["end"])
         boxes = layout.timeline_boxes(scenes, a, b)
         try:
-            if kind in ("map", "route"):
+            if kind in ("map", "route") and it.get("stage"):
+                stage_labels(cv, it, b)
+                it["placed"] = [0, 0, W, H]
+                it["covers_face"] = False
+            elif kind in ("map", "route"):
                 size = fx_graphics.map_size(W)
                 for scale in (1.0, 0.85, 0.72):
                     s_ = round(size * scale)
@@ -547,6 +602,10 @@ def graphic_events(fx: dict | None, scenes: list[dict], rc: dict, log=print) -> 
                 asset_library.draw(cv, it, a, b, x, y, scale)
                 it["placed"] = [x, y, ws, hs]
                 it["covers_face"] = layout.face_cover(x, y, ws, hs, W, H, boxes) >= 0.04
+            elif kind == "evidence":
+                evidence_stamp(cv, it, b)
+                it["placed"] = [round(W * 0.47), round(H * 0.5), round(W * 0.46), round(H * 0.12)]
+                it["covers_face"] = False
             elif kind == "timeline":
                 above, below = round(fx_graphics.TIMELINE_ABOVE * z), round(fx_graphics.TIMELINE_BELOW * z)
                 x, y, cost = layout.best_spot(W, H, W - round(120 * z), above + below, boxes, centre_only=True)
@@ -559,3 +618,43 @@ def graphic_events(fx: dict | None, scenes: list[dict], rc: dict, log=print) -> 
         except Exception as exc:  # one graphic must never stop the video
             log(f"  ! {kind} graphic skipped: {str(exc)[:140]}")
     return cv.lines
+
+
+def stage_labels(cv, it: dict, b: float) -> None:
+    """v5.0: place names on the full-screen map, written as spoken, once the camera has stopped."""
+    st = it["stage"]
+    z = cv.z
+    for k, (p, (px, py)) in enumerate(zip(it["places"], st["screen"])):
+        label = explainer._safe(p.get("name", ""), 24)
+        if not label:
+            continue
+        t0 = max(st["pin_times"][min(k, len(st["pin_times"]) - 1)] + 0.25, st["still_from"])
+        if t0 >= b - 0.4:
+            continue
+        fs = round(76 * z)
+        tw = explainer.text_width(label, fs) + 48 * z
+        th = fs * 1.4
+        lx = max(40 * z, min(cv.W - 40 * z - tw, px - tw / 2))
+        ly = py + 46 * z if py < cv.H * 0.62 else py - 46 * z - th
+        cv.panel(t0, b, round(lx), round(ly), round(tw), round(th), alpha="&H28&", accent=False, slide=0)
+        cv.text(t0, b, lx + 24 * z, ly + fs * 0.12, label, "XText", extra=rf"\fs{fs}")
+
+
+def evidence_stamp(cv, it: dict, b: float) -> None:
+    """v5.0: a red 'real photo' stamp slams onto the archival photo, with the year if one is spoken."""
+    z, W, H = cv.z, cv.W, cv.H
+    a = float(it["start"])
+    label = "असली तस्वीर"
+    fs = round(68 * z)
+    tw, th = explainer.text_width(label, fs) + 64 * z, fs * 1.55
+    cx, cy = round(W * 0.70), round(H * 0.56)
+    slam = r"\fscx190\fscy190\t(0,150,\fscx100\fscy100)\fad(0,250)"
+    cv.ev(30, a + .3, b, "XPanel", rf"\an5\pos({cx},{cy})\frz9\p1\bord{max(3, round(7 * z))}\3c{fx_graphics.RED}"
+          rf"\1a&HFF&\shad0{slam}", explainer.rrect(tw, th, 16 * z) + r"{\p0}")
+    cv.ev(31, a + .3, b, "XText", rf"\an5\pos({cx},{cy})\frz9\fs{fs}\1c{fx_graphics.RED}\3c&H00F0F0F0&"
+          rf"\bord{max(1, round(2 * z))}\shad0{slam}", label)
+    year = str(it.get("year") or "")
+    if year:
+        fy = round(60 * z)
+        cv.ev(31, a + .65, b, "XText", rf"\an5\pos({cx},{round(cy + th * 0.5 + fy * 0.9)})\frz9\fs{fy}"
+              rf"\1c{explainer.GOLD}\bord{max(2, round(4 * z))}\3c&H00140C08&\fad(150,250)", year)

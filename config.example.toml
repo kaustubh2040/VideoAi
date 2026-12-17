@@ -104,6 +104,7 @@ min_seconds = 45
 max_seconds = 62
 scenes = 12                            # one picture each; longer scenes get extra camera cuts
 smooth = true                          # a last read-aloud pass so every line follows the one before
+detail_lock = true                     # v5.0: checks each small detail (dates, objects, signals); tales are said as tales
 
 [audio]
 master_voice = true                    # EQ, de-esser and compression for a broadcast narration sound
@@ -119,7 +120,7 @@ hit_db = -9
 [motion]
 engine = "living"                      # "living" = 2.5D depth camera + animated effects; "kenburns" = old zoom/pan
 parallax = true                        # depth model (27 MB, downloads once, CPU) for real camera depth
-parallax_strength = 0.55                # 0.5 subtle ... 1.5 strong
+parallax_strength = 0.8                 # v5.0: 0.8 (was 0.55, too gentle to notice); 0.5 subtle ... 1.2 strong
 protect_faces = true                   # suppress warping on detected faces
 protect_edges = true                   # reduce warping on sharp historical objects
 masked_strength = 0.70                 # gentle local motion only inside masks approved in Living scenes
@@ -173,7 +174,8 @@ max_items = 20
 # v3.8: shot director cuts one picture into wide -> subject close-up -> detail, on word boundaries
 [shots]
 enabled = true
-pace = "live"                 # v4.3: 2 shots from 2.3 s, 3 from 4.2 s, 4 from 6 s; "classic" = v4.2 pace
+pace = "fast"                 # v5.0: a new framing about every 2 s (2 shots from 2 s ... 6 from 8.4 s); "live" = v4.3, "classic" = v4.2
+max_hold = 3.2               # v5.0: the quality report warns when one framing stays longer than this
 min_shot = 1.1                # no shot shorter than this (seconds)
 split_seconds = 3.0           # classic pace only: a picture longer than this gets a close-up cut
 three_shot_seconds = 5.4      # classic pace only: longer than this gets up to three set-ups
@@ -189,6 +191,10 @@ merge_vision = true                    # v4.4: the image check also marks the sc
 enabled = true
 max_beats = 8
 ai_director = true            # 1 free call per video when the plan has no "explain" fields; rules otherwise
+# v5.0: when the hook asks a question it stays at the top until the last scene; numbers stay at the
+# top as they are said (at least two, at most four chips). Words are copied from the narration.
+question_header = true
+fact_bar = true
 
 # v3.8: the AUTO button / `python -m studio.pipeline auto`
 [viral]
@@ -222,6 +228,12 @@ templates = true
 enabled = true
 min_effects = 3      # every video gets at least this many
 max_graphics = 3     # maps / clocks / timelines per video
+# v5.0: a named place or journey cuts to a full-screen map: the camera glides from the whole
+# subcontinent to the place, a pin lands, a journey line draws itself (Natural Earth relief,
+# public domain). false = the small v4.2 map card. map_look: auto, atlas or parchment.
+map_stage = true
+map_look = "auto"
+evidence_card = true # the real photo lands like a printed piece of evidence with a red stamp
 max_weather = 4      # scenes with a weather or atmosphere layer
 # v4.3: 20 reusable assets placed on their trigger words (counter, calendar, hourglass, scales,
 # scroll, seal, crown, ship, army, magnifier, prison bars, quill, temple bell, myth/truth stamp,

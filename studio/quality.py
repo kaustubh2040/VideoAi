@@ -131,7 +131,9 @@ def check_video(path: Path, plan: dict, cfg: dict, scene_meta: list[dict], *, ed
     dead = _silence_seconds(path)
     add("no dead air", dead < 1.5, f"{dead:.1f}s of pauses longer than 0.45s", blocking=False)
     longest = max((m.get("seconds", 0) for m in scene_meta), default=0)
-    add("visual pace", longest <= 6.5, f"longest single image on screen {longest:.1f}s", blocking=False)
+    hold = float(cfg.get("shots", {}).get("max_hold", 3.2))  # v5.0: was 6.5; the best Shorts change every 1-2 s
+    add("visual pace", longest <= hold, f"longest single framing on screen {longest:.1f}s (aim {hold:g}s)",
+        blocking=False)
     words = sum(len(s.get("narration", "").split()) for s in plan.get("scenes", []))
     wps = words / dur if dur else 0
     add("narration pace", 1.8 <= wps <= 3.6, f"{wps:.2f} words/sec", blocking=False)

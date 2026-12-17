@@ -235,6 +235,28 @@ a quote, a source/legend marker; otherwise the single most powerful phrase (keyw
 where nothing helps. Never more than 7 beats in a video and never on scene 1."""
 
 
+# v5.0: a "स्रोत" tag must name a real source (a writer, record, book, letter ...), never a story detail.
+SOURCE_WORDS = re.compile(r"(रिपोर्ट|ग्रंथ|किताब|पुस्तक|पत्र|ख़त|खत|अभिलेख|शिलालेख|ताम्रपत्र|बखर|इतिहासकार|"
+                          r"यात्री|लेखक|दस्तावेज़|दस्तावेज|रिकॉर्ड|अख़बार|अखबार|डायरी|जनगणना|फ़रमान|फरमान|"
+                          r"नामा|इतिहास|गजेटियर|गज़ेटियर|सनद|बही|ख़बरनवीस|अख़बार-नवीस|record|report|letter|"
+                          r"chronicle|diary|census|gazetteer|book|historian|traveller|traveler)", re.I)
+
+
+def source_ok(beat: dict, scene: dict) -> bool:
+    """A source tag is shown only when its words name a source, or the narration says '<who> के अनुसार /
+    ने लिखा' about exactly those words."""
+    text = (beat.get("text") or "").strip()
+    if not text:
+        return False
+    if SOURCE_WORDS.search(text):
+        return True
+    for m in SOURCE_RE.finditer(scene.get("narration", "")):
+        who = (m.group(1) or m.group(2) or "").strip(",।.!?")
+        if who and (text in who or who in text):
+            return True
+    return False
+
+
 def ai_beats(cfg, plan: dict, log=print) -> dict[int, list[dict]]:
     from . import llm
     scenes = plan.get("scenes", [])
@@ -300,6 +322,8 @@ def plan_beats(cfg, plan: dict, folder: Path | None = None, *, card_ok: bool = F
                 ok = len(parts) == 2 and all(grounded(p, s, card_ok=card_ok) for p in parts)
             else:
                 ok = grounded(b["text"], s, card_ok=card_ok)
+            if ok and b["type"] == "source" and not source_ok(b, s):
+                ok = False  # v5.0: 'स्रोत • सफेद कपड़ा संकेत' named a story detail, not a source
             if ok and b.get("sub") and not grounded(b["sub"], s, card_ok=card_ok):
                 b["sub"] = ""
             if ok:
@@ -557,7 +581,7 @@ def render_beat(cv: Canvas, beat: dict, a: float, b: float, *, zone: str, avoid:
         label = (sub or ("स्रोत" if kind == "source" else "मान्यता")) + "  •  " + txt
         size = 66
         w = text_width(label, size * z) + 100 * z
-        x, yy = margin, round(H * 0.075)
+        x, yy = margin, round(H * getattr(cv, "lane", 0.075))
         cv.panel(a, b, x, yy, w, 112 * z, alpha="&H48&")
         dot = circle(9 * z)
         colour = GOLD if kind == "source" else "&H0066A0FF&"
@@ -621,6 +645,7 @@ def events(beat_plan: dict, scenes: list[dict], rc: dict, *, hook_end: float,
     from .shot_director import map_box
     W, H = int(rc.get("width", 1080)), int(rc.get("height", 1920))
     cv = Canvas(W, H)
+    cv.lane = float(rc.get("tag_lane", 0.075))  # v5.0: lower when the top bar has two rows
     used: set[int] = set()
     offset = 0.0
     beats = beat_plan.get("beats", {}) if beat_plan else {}
@@ -710,7 +735,7 @@ def card_events(text: str, rc: dict, a: float, b: float, boxes=None) -> list[str
     txt = _safe(text, 60)
     size = 60
     w = text_width(txt, size * z) + 90 * z
-    x, y = round((W - w) / 2), round(H * 0.075)
+    x, y = round((W - w) / 2), round(H * float(rc.get("tag_lane", 0.075)))
     if boxes:
         from . import layout
         if layout.face_cover(x, y, w, 102 * z, W, H, boxes) > 0.02:

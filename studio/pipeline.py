@@ -53,12 +53,20 @@ def _style_prompt(cfg, plan, s):
     style = cfg["channel"].get("visual_style", "")
     char = plan.get("character_sheet", "")
     prompt = s.get("image_prompt") or s.get("stock_query") or s["narration"]
+    from . import era_look
+    people = era_look.people_in(plan, s)  # v5.0: every named person keeps one fixed look
     if char and s.get("has_main_character"):
         prompt = f"{char}. {prompt}"
+    for p in people:
+        if p["look"] not in prompt:
+            prompt = f"{p.get('name_en') or 'Same person'}: {p['look']}. {prompt}"
     if s.get("shot"):
         prompt = f"{s['shot']} shot: {prompt}"
     if plan.get("period"):
         prompt = f"{prompt}. Historically accurate for {plan['period']}"
+    era = era_look.era_line(plan, s.get("narration", ""))
+    if era and cfg.get("images", {}).get("era_look", True):
+        prompt = f"{prompt}. {era}"
     return (f"{prompt}. Style: {style}. Vertical 9:16 composition, subject in the upper-centre and well inside "
             "the frame, subject clearly lit and readable on a phone screen. "
             "Historical reenactment only; period-specific clothing, architecture, tools, and materials. "
@@ -79,6 +87,15 @@ def character_seed(plan: dict) -> int | None:
         return None
     import hashlib
     return int(hashlib.sha1(sheet.encode("utf-8")).hexdigest()[:8], 16) % (2**31 - 1) or 1
+
+
+def scene_seed(plan: dict, s: dict) -> int | None:
+    """v5.0: the main character's seed, or the seed of the one named person in the scene."""
+    if s.get("has_main_character"):
+        return character_seed(plan)
+    from . import era_look
+    people = era_look.people_in(plan, s)
+    return era_look.person_seed(people[0]["look"]) if len(people) == 1 else None
 
 
 def audit_scene_duplicates(vis: list[dict], folder: Path, cfg: dict) -> list[dict]:
@@ -207,7 +224,7 @@ def generate_visuals(cfg, folder: Path, plan: dict, scenes_p: list[dict], *, for
         with lock:
             hashes = list(seen)
         meta = images.generate(cfg, prompt, out, ref=ref, seen_hashes=hashes, log=log,
-                               seed=character_seed(plan) if s.get("has_main_character") else None,
+                               seed=scene_seed(plan, s),
                                narration=s.get("narration", ""))
         with lock:
             seen.extend(h for h in hashes if h not in seen)
@@ -656,6 +673,18 @@ def _finish(cfg, folder, plan, topic, scenes, scene_meta, credits, audio, t_star
                 scenes[k - 1]["card"] = ""  # the map/clock card replaces the small fact tag there
     if template:
         rc = {**rc, "caption_highlight": template.get("highlight", rc.get("caption_highlight", "&H0000E5FF"))}
+    try:  # v5.0: the question header and the stacking fact bar
+        from . import top_bar
+        tb = top_bar.build(plan, scenes, rc, cfg, hook_end=3.0 if hook else 0.0,
+                           synth=audio_mod.synth_library(),
+                           sfx_db=float((template or {}).get("sfx_db", -16)) + 16)
+        if tb["events"]:
+            fx["ass"] = list(fx.get("ass") or []) + tb["events"]
+            fx["cues"] = list(fx.get("cues") or []) + tb["cues"]
+            rc = {**rc, "tag_lane": tb["tag_lane"]}
+            log(f"  top bar: {'question' if tb['question'] else 'no question'}, {len(tb['chips'])} fact chips")
+    except Exception as exc:  # the top bar must never stop a video
+        log(f"  ! top bar skipped: {str(exc)[:140]}")
     if reuse_sound_bed:
         # Local editing must not request Freesound or regenerate already approved SFX.
         fx_file = folder / "fx_bed.wav"

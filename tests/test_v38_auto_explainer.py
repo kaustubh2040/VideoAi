@@ -61,7 +61,15 @@ class ShotDirectorTests(unittest.TestCase):
 
     def test_short_or_masked_scene_stays_one_shot(self):
         self.assertEqual(len(shot_director.plan_shots(2.0, words_for("एक दो तीन चार"), self.intel)), 1)
-        self.assertEqual(len(shot_director.plan_shots(6.0, words_for(LINES[1]), self.intel, masked=True)), 1)
+        # v5.0: a masked scene keeps one render (no crop of the source) but is cut with punch-ins
+        masked = shot_director.plan_shots(6.0, words_for(LINES[1]), self.intel, masked=True)
+        self.assertGreaterEqual(len(masked), 2)
+        self.assertTrue(all(s["crop"] is None for s in masked))
+        self.assertEqual(masked[0]["label"], "full")
+        self.assertTrue(all(s.get("punch", 1) > 1 for s in masked[1:]))
+        live = shot_director.plan_shots(6.0, words_for(LINES[1]), self.intel, masked=True,
+                                        cfg={"shots": {"pace": "live"}})
+        self.assertEqual(len(live), 1)
         # v4.3: a picture with no scene facts still gets a gentle reframe cut instead of one long hold
         no_intel = shot_director.plan_shots(6.0, words_for(LINES[1]), None)
         self.assertGreaterEqual(len(no_intel), 2)

@@ -30,7 +30,19 @@ def load_config() -> dict:
         cfg = tomllib.load(f)
     OUTPUT.mkdir(exist_ok=True)
     DATA.mkdir(exist_ok=True)
-    return apply_script(cfg)
+    return apply_v5(apply_script(cfg))
+
+
+def apply_v5(cfg: dict) -> dict:
+    """v5.0: "live" was the old default shot pace; an older config.toml gets the new "fast" pace unless
+    [shots] upgrade_pace = false says to keep it."""
+    sh = cfg.get("shots")
+    if isinstance(sh, dict) and str(sh.get("pace", "")).lower() == "live" and sh.get("upgrade_pace", True):
+        sh["pace"] = "fast"
+    mo = cfg.get("motion")  # the old default depth strength (0.55) was too gentle to notice
+    if isinstance(mo, dict) and float(mo.get("parallax_strength", 0.8) or 0) == 0.55 and mo.get("upgrade_parallax", True):
+        mo["parallax_strength"] = 0.8
+    return cfg
 
 
 def apply_script(cfg: dict) -> dict:

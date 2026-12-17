@@ -172,10 +172,17 @@ class EffectsDirector(unittest.TestCase):
 
 class LiveEdit(unittest.TestCase):
     def test_shot_count_follows_scene_length(self):
-        self.assertEqual(shot_director.shot_count(2.0), 1)
+        live = {"shots": {"pace": "live"}}
+        self.assertEqual(shot_director.shot_count(2.0, live), 1)
+        self.assertEqual(shot_director.shot_count(3.0, live), 2)
+        self.assertEqual(shot_director.shot_count(5.0, live), 3)
+        self.assertEqual(shot_director.shot_count(6.5, live), 4)
+        # v5.0 default "fast": a new framing about every 2 seconds
+        self.assertEqual(shot_director.shot_count(1.8), 1)
         self.assertEqual(shot_director.shot_count(3.0), 2)
         self.assertEqual(shot_director.shot_count(5.0), 3)
         self.assertEqual(shot_director.shot_count(6.5), 4)
+        self.assertEqual(shot_director.shot_count(9.0), 6)
         self.assertEqual(shot_director.shot_count(5.0, {"shots": {"pace": "classic"}}), 2)
 
     def test_sharpness_guard_skips_blurry_close_ups(self):

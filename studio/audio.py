@@ -141,6 +141,18 @@ EXTRA_SYNTH = {
               "[a][b]amix=inputs=2:normalize=0"),
     "drone_dark": ("aevalsrc='0.25*sin(2*PI*55*t)+0.18*sin(2*PI*82.4*t)+0.12*sin(2*PI*110.3*t)':d=8:s=48000,"
                    "tremolo=f=0.15:d=0.4,afade=t=in:d=1.5,afade=t=out:st=6.5:d=1.5"),
+    # v5.0 sound pack: phone and story sounds, a pen on paper for the timeline, a film burn
+    "buzz": ("aevalsrc='0.5*sin(2*PI*175*t)*(0.6+0.4*sin(2*PI*28*t))*lt(mod(t,0.5),0.32)':d=0.95:s=48000,"
+             "lowpass=f=900,afade=t=out:st=0.8:d=0.15"),
+    "ding": ("aevalsrc='0.42*(sin(2*PI*1318.5*t)+0.5*sin(2*PI*1975.5*t))*(1-exp(-120*t))*exp(-6*t)"
+             "+0.32*gte(t,0.12)*sin(2*PI*1760*(t-0.12))*exp(-7*(t-0.12))':d=0.9:s=48000"),
+    "typing": ("aevalsrc='0.55*lt(mod(t,0.11),0.012)*sin(2*PI*(2400+600*sin(37*t))*t)*exp(-90*mod(t,0.11))'"
+               ":d=1.0:s=48000,highpass=f=900,afade=t=out:st=0.85:d=0.15"),
+    "pen": ("anoisesrc=d=0.9:c=pink:a=0.4,bandpass=f=4200:width_type=o:w=1.2,tremolo=f=17:d=0.7,"
+            "afade=t=in:d=0.05,afade=t=out:st=0.6:d=0.3,volume=0.8"),
+    "burn": ("anoisesrc=d=0.9:c=brown:a=0.7,lowpass=f=2500,tremolo=f=40:d=0.9,"
+             "afade=t=in:d=0.1,afade=t=out:st=0.4:d=0.5[a];"
+             "aevalsrc='0.4*sin(2*PI*(220*t-80*t*t))*exp(-5*t)':d=0.9:s=48000[b];[a][b]amix=inputs=2:normalize=0"),
 }
 
 

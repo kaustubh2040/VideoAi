@@ -263,6 +263,11 @@ CINEMATIC FLOW (v4.9, this overrides any rule above that conflicts with it):
 - The last line closes THIS story (what happened in the end, or what it changed) as one complete sentence. It may
   echo a word from the hook when that sounds natural, but never just repeat the hook, its date or 'यहीं से
   शुरू हुआ'.
+- (v5.0) Use a Hindi idiom only in its full, standard form ('वहाँ परिंदा भी पर नहीं मार सकता था'), never half of
+  it or mixed with another sentence.
+- (v5.0) Small vivid details (a hidden tool, a signal, a disguise, an exact day) must be in the research notes as
+  documented fact. A detail that only popular tales tell is said as a tale ('कहा जाता है कि ...'), at most twice
+  per video; if unsure, leave it out.
 - Cover the complete story or topic: a viewer must not be left asking 'फिर क्या हुआ?'.
 """
 PLAN_SYS += SCRIPT_FLOW
@@ -284,12 +289,13 @@ PLAN_SCHEMA = """{
  "hashtags": ["#shorts", "3-4 more"],
  "period": "era and place for every image, e.g. 'September 1897, Samana Ridge, North-West Frontier, British India'",
  "character_sheet": "if a main person appears: fixed English description of face, age, build, hair, clothing, used in every prompt with them; else empty",
+ "people": [{"name": "the person's name exactly as written in the narration", "name_en": "English name", "look": "fixed English look: age, face, beard, turban or headgear, clothing of their era and rank, one detail"}],
  "scenes": [
    {"narration": "1-2 spoken sentences in the script language",
     "visual": "ai, stock or archival (archival: at most one scene, a real place/artefact/painting that still exists)",
     "archival_query": "only for visual=archival: 3-6 English words naming the real place/object exactly",
     "evidence": "the research-note sentence this line is based on, copied word for word; '' for pure scene-setting",
-    "image_prompt": "detailed English prompt",
+    "image_prompt": "detailed English prompt; name the real building or place where it happened (e.g. 'inside the Lal Mahal palace in Pune', not a tent camp) and dress people for their era and rank",
     "stock_query": "2-4 English words for stock search, only when visual is stock",
     "shot": "extreme close-up | close-up | medium | wide | aerial | detail of an object",
     "motion": "zoom_in | zoom_out | pan_left | pan_right | pan_up",
@@ -525,6 +531,9 @@ def normalize_plan(data, n: int) -> dict:
               "pinned_comment", "title_en", "description_en"):
         if not isinstance(data.get(k), str):
             data[k] = "" if not data.get(k) else str(data[k])
+    data["people"] = [{"name": str(p.get("name") or "").strip()[:40], "name_en": str(p.get("name_en") or "").strip()[:40],
+                       "look": str(p.get("look") or "").strip()[:300]}
+                      for p in (data.get("people") or []) if isinstance(p, dict) and p.get("name") and p.get("look")][:4]
     return data
 
 
@@ -732,6 +741,7 @@ flow:
   आख़िरकार) or reorder words inside the line;
 - लेकिन/पर/मगर with nothing to contrast: replace it;
 - वह/उसने/उन्होंने with no clear person: use the name;
+- a broken or half-said idiom: say the full standard idiom or plain words instead;
 - a separate sentence about a source ('... के पत्र से पता चलता है'): turn it into part of the story
   ('... ने लिखा कि ...') or drop that sentence if the line has another sentence;
 - hard words: use simple everyday {lang}.
@@ -771,6 +781,122 @@ Return JSON: {{"lines": ["..."], "changed": ["short note per changed line"]}}"""
                         "notes": res.get("changed", [])[:12] if isinstance(res.get("changed"), list) else []}
     log(f"  script smoothed: {changed} line(s) now follow on better")
     return out
+
+
+HI_MONTHS = {"जनवरी": "january", "फ़रवरी": "february", "फरवरी": "february", "मार्च": "march",
+             "अप्रैल": "april", "मई": "may", "जून": "june", "जुलाई": "july", "अगस्त": "august",
+             "सितंबर": "september", "सितम्बर": "september", "अक्टूबर": "october", "अक्तूबर": "october",
+             "नवंबर": "november", "नवम्बर": "november", "दिसंबर": "december", "दिसम्बर": "december"}
+HI_DAYS = {w: i for i, w in enumerate(
+    "एक दो तीन चार पाँच छह सात आठ नौ दस ग्यारह बारह तेरह चौदह पंद्रह सोलह सत्रह अठारह उन्नीस बीस इक्कीस बाईस तेईस "
+    "चौबीस पच्चीस छब्बीस सत्ताईस अट्ठाईस उनतीस तीस इकतीस".split(), 1)}
+HI_DAYS.update({"पांच": 5, "छः": 6, "छे": 6, "पन्द्रह": 15})
+DEVA_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+DAY_MONTH_RE = re.compile(r"(\S+)\s+(" + "|".join(HI_MONTHS) + r")(?:\s+(?:को|की|के))?")
+
+
+def spoken_dates(text: str) -> list[tuple[int, str]]:
+    """v5.0: day + month said in a line ('पाँच मार्च को', '5 अप्रैल') as (day, english month)."""
+    out = []
+    for m in DAY_MONTH_RE.finditer(text.translate(DEVA_DIGITS)):
+        word, month = m.group(1).strip(",।"), HI_MONTHS[m.group(2)]
+        day = int(word) if word.isdigit() and 1 <= int(word) <= 31 else HI_DAYS.get(word)
+        if day:
+            out.append((day, month))
+    return out
+
+
+def date_problems(data: dict, notes: str) -> list[str]:
+    """v5.0: an exact day and month in the narration must appear in the research notes (in Hindi or English).
+    Exact dates are the detail viewers check first, and a wrong one costs the channel's trust."""
+    if not notes or not notes.strip():
+        return []
+    low = notes.translate(DEVA_DIGITS).lower()
+    out = []
+    for i, s in enumerate(data.get("scenes") or [], 1):
+        for day, month in spoken_dates(s.get("narration", "")):
+            hi = [h for h, e in HI_MONTHS.items() if e == month]
+            pats = [rf"\b{day}(?:st|nd|rd|th)?\s+{month}", rf"{month}\s+{day}\b"] + \
+                   [rf"(?<!\d){day}\s+{h}" for h in hi] + \
+                   [rf"{w}\s+{h}" for w, n in HI_DAYS.items() if n == day for h in hi]
+            if not any(re.search(p, low) for p in pats):
+                out.append(f"FACT: scene {i} says the date '{day} {month}', which is not in the research notes; "
+                           "remove the exact day or use the documented one")
+    return out
+
+
+DETAIL_SYS = ("You are a strict history fact editor for a Hindi documentary channel. A detail counts as "
+              "'documented' only when encyclopedias, academic histories or primary sources record it. Details "
+              "that appear only in popular retellings, blogs, films, school stories or folk tales are 'story'. "
+              "When you cannot confirm a detail, it is 'unknown'.")
+
+
+def detail_lock(cfg, data: dict, notes: dict | None = None, log=print) -> dict:
+    """v5.0: the fact check judges whole sentences, so a popular-but-undocumented detail (a tool hidden in a
+    mango seed, a white cloth signal, an exact day) could pass because blogs repeat it. This pass lists every
+    small, specific detail, checks it on its own, and rewrites the lines so that story details are said as
+    tales ('कहा जाता है') and unknown ones are dropped. Same lines, order and length; no new numbers."""
+    scenes = data.get("scenes") or []
+    lines = [s.get("narration", "") for s in scenes]
+    if len(lines) < 3:
+        return data
+    lang = cfg["channel"].get("language", "Hindi")
+    note_text = (notes or {}).get("notes", "") if isinstance(notes, dict) else ""
+    user = f"""Research notes (trusted, but may mix fact and legend):
+{note_text[:5000] or '(none)'}
+
+{lang} narration of a history Short, one line per scene:
+{json.dumps(lines, ensure_ascii=False)}
+
+1. List EVERY specific detail in these lines: exact dates and days, numbers and amounts, named objects, hidden
+   tools, hiding places, signals, disguises, quotes, and minor named people. For each, decide 'documented',
+   'story' or 'unknown' (search the web if you can).
+2. Rewrite the lines so that:
+   - documented details stay exactly as written;
+   - story details are kept only if the line itself says they are a tale, in simple words ('कहा जाता है कि',
+     'किस्सों के मुताबिक'), at most twice in the whole video; otherwise remove them;
+   - unknown details are removed and replaced with a general phrase ('उस रात', 'कुछ औज़ार', 'एक इशारा').
+   Keep exactly {len(lines)} lines in the same order, keep the story flowing, keep about the same length, keep
+   every name, and add NO new fact, name, date or number.
+Return JSON: {{"details": [{{"line": 1, "detail": "...", "status": "documented|story|unknown", "why": "..."}}],
+"lines": ["..."]}}"""
+    try:
+        res, sources, label = llm.generate(cfg, DETAIL_SYS, user, want_json=True,
+                                           search=cfg["llm"].get("gemini_search_grounding", True), log=log,
+                                           role="check")
+    except Exception as exc:
+        log(f"  ! detail check unavailable ({str(exc)[:120]})")
+        return data
+    if not isinstance(res, dict):
+        return data
+    details = [d for d in res.get("details") or [] if isinstance(d, dict)][:40]
+    weak = [d for d in details if str(d.get("status", "")).lower() in ("story", "unknown")]
+    new = res.get("lines")
+    out = json.loads(json.dumps(data, ensure_ascii=False))
+    out["_detail_lock"] = {"provider": label, "checked": len(details), "weak": len(weak),
+                           "details": details, "sources": sources or [], "applied": False}
+    if not weak:
+        log(f"  detail check: {len(details)} detail(s), all documented")
+        return out
+    if not isinstance(new, list) or len(new) != len(lines) or not all(isinstance(x, str) and x.strip() for x in new):
+        log("  ! detail check returned a different shape; keeping the script and flagging the details")
+        return out
+    for old, line in zip(lines, new):
+        if not _numbers(line) <= _numbers(old):
+            log("  ! detail check added a number; keeping the script and flagging the details")
+            return out
+    candidate = json.loads(json.dumps(out, ensure_ascii=False))
+    for s, line in zip(candidate["scenes"], new):
+        s["narration"] = line.strip()
+    if word_count(candidate) > word_count(data) * 1.15 + 6:
+        log("  ! detail check made the script much longer; keeping the script and flagging the details")
+        return out
+    if lines[0].strip() != new[0].strip() and data.get("hook") and data["hook"] not in new[0]:
+        candidate["hook"] = viral._first_sentence(new[0])
+    candidate["_detail_lock"]["applied"] = True
+    log(f"  detail check: {len(weak)} of {len(details)} detail(s) were tales or unconfirmed and are now "
+        "said as tales or removed")
+    return candidate
 
 
 def plan_rank(score: float, hard: list, review: dict) -> float:
@@ -859,6 +985,16 @@ def build_plan(cfg, topic: dict, log=print) -> dict:
         known = {x["url"] for x in notes.get("sources", [])}
         notes.setdefault("sources", []).extend(x for x in fc.get("sources", []) if x["url"] not in known)
         notes["grounded"] = bool(notes.get("sources"))
+    if cfg.get("script", {}).get("detail_lock", True) and cfg["quality"].get("fact_check", True):
+        log("• Checking small details (dates, objects, signals) one by one")
+        data = detail_lock(cfg, data, notes, log)  # v5.0
+        dates = date_problems(data, notes.get("notes", "") if notes.get("grounded") else "")
+        if dates:
+            log(f"  {len(dates)} exact date(s) not in the research; asking for a fix")
+            data = revise(cfg, data, {"problems": dates, "fixes": ["Remove the exact day or use the documented "
+                                                                   "date from the research notes. Change nothing "
+                                                                   "else."]}, log)
+            data.setdefault("_detail_lock", {})["dates_left"] = date_problems(data, notes.get("notes", ""))
     if cfg.get("script", {}).get("smooth", True):
         data = smooth(cfg, data, log)  # v4.9: fact fixes and cuts can leave a line that no longer follows
     data["_review"] = review

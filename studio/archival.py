@@ -129,7 +129,20 @@ def compose(data: bytes, out: Path, w: int, h: int, item: dict) -> Path:
     fg = fg.resize((max(1, round(fg.width * fit)), max(1, round(fg.height * fit))))
     x, y = (w - fg.width) // 2, round(h * 0.42 - fg.height / 2)
     y = max(round(h * 0.22), y)
-    bg.paste(fg, (x, y))
+    # v5.0: the photo sits like a printed piece of evidence: a white border, a slight tilt, a soft shadow
+    bd = max(4, round(w * 0.018))
+    card = Image.new("RGBA", (fg.width + 2 * bd, fg.height + 2 * bd), (246, 241, 228, 255))
+    card.paste(fg, (bd, bd))
+    tilt = card.rotate(-2.2, resample=Image.BICUBIC, expand=True)
+    shadow = Image.new("RGBA", tilt.size, (0, 0, 0, 0))
+    shadow.putalpha(tilt.getchannel("A").point(lambda v: 150 if v else 0))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(max(4, round(w * 0.016))))
+    ox, oy = x - (tilt.width - fg.width) // 2, y - (tilt.height - fg.height) // 2
+    off = max(3, round(w * 0.012))
+    bg = bg.convert("RGBA")
+    bg.alpha_composite(shadow, (max(0, ox + off), max(0, oy + off)))
+    bg.alpha_composite(tilt, (max(0, ox), max(0, oy)))
+    bg = bg.convert("RGB")
     d = ImageDraw.Draw(bg)
     tag, f_tag = "REAL PHOTO", _font(round(w * 0.045))
     tw = d.textlength(tag, font=f_tag)
@@ -145,7 +158,7 @@ def compose(data: bytes, out: Path, w: int, h: int, item: dict) -> Path:
         author = author[:-2].rstrip()  # shorten the name, never the licence
         credit = author + "…" + tail
     cw = d.textlength(credit, font=f_cr)
-    d.text((round((w - cw) / 2), y + fg.height + round(w * 0.014)), credit, font=f_cr, fill=(235, 235, 235))
+    d.text((round((w - cw) / 2), y + fg.height + bd + (tilt.height - card.height) // 2 + round(w * 0.02)), credit, font=f_cr, fill=(235, 235, 235))
     out.parent.mkdir(parents=True, exist_ok=True)
     bg.save(out, "PNG")
     return out
