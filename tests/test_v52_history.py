@@ -160,6 +160,13 @@ class Cards(unittest.TestCase):
         intros = [b for v in data["beats"].values() for b in v if b["type"] == "intro"]
         self.assertLessEqual(len(intros), 1)
 
+    def test_cards_never_use_letter_spacing(self):
+        # letter spacing (\\fsp) breaks the shaping of Hindi letters into dotted circles
+        import inspect
+        from studio import fx_graphics
+        for mod in (explainer, fx_graphics, effects, al):
+            self.assertNotIn("\\fsp", inspect.getsource(mod), mod.__name__)
+
     def test_daypart_skips_figurative_day_and_night(self):
         self.assertIsNotNone(effects.detect_daypart("उस रात किले में सन्नाटा था"))
         self.assertIsNone(effects.detect_daypart("उसने दिन-रात मेहनत की"))

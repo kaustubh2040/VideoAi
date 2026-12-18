@@ -591,10 +591,10 @@ def render_beat(cv: Canvas, beat: dict, a: float, b: float, *, zone: str, avoid:
         ty = yy + 34 * z
         if sub:
             cv.text(a + .18, b, x + w / 2, ty, sub, "XSmall", an=8,
-                    extra=rf"\fs{round(50 * z)}\c{GOLD}\fsp{round(6 * z)}")
+                    extra=rf"\fs{round(50 * z)}\c{GOLD}")
             ty += 62 * z
         cv.text(a + .26, b, x + w / 2, ty, txt, "XText", an=8,
-                extra=rf"\fs{round(size * z)}\fsp{round(16 * z)}\t(0,520,\fsp0)\blur3\t(0,300,\blur0)")
+                extra=rf"\fs{round(size * z)}\fscx112\fscy112\t(0,420,\fscx100\fscy100)\blur3\t(0,300,\blur0)")
         ux0, ux1 = round(x + w / 2 - tw / 2), round(x + w / 2 + tw / 2)
         uy = round(ty + size * z * 1.22)
         cv.ev(21, a + .45, b, "XPanel", rf"\an7\pos({ux0},{uy})\p1\bord0\shad0\1c{GOLD}"
@@ -603,16 +603,17 @@ def render_beat(cv: Canvas, beat: dict, a: float, b: float, *, zone: str, avoid:
         return
     if kind == "chapter":
         # v5.2: a time jump ("तीन साल बाद") reads like a documentary chapter title: a dark band opens
-        # from the centre, the words settle in with wide letter spacing, gold lines grow either side
+        # from the centre, the words settle in from slightly larger, gold lines grow either side (never letter
+        # spacing: it breaks Hindi letters into dotted circles)
         size = 84 if text_width(txt, 84 * z) < W * 0.6 else 68
-        tw = text_width(txt, size * z) + 16 * len(txt) * z * 0.15
+        tw = text_width(txt, size * z)
         h = round(150 * z)
         y = place(W * 0.92, h, True)[1]
         cx = round(W / 2)
         cv.ev(18, a, b, "XPanel", rf"\an7\pos(0,{y})\p1\bord0\shad0\1c&H00100804&\1a&H58&"
               rf"\clip({cx},{y},{cx},{y + h})\t(0,320,\clip(0,{y},{W},{y + h}))\fad(0,260)", rrect(W, h, 1) + r"{\p0}")
         cv.text(a + .18, b, cx, y + h / 2, txt, "XText", an=5,
-                extra=rf"\fs{round(size * z)}\fsp{round(22 * z)}\t(0,650,\fsp{round(3 * z)})\blur4\t(0,320,\blur0)")
+                extra=rf"\fs{round(size * z)}\fscx118\fscy118\t(0,600,\fscx100\fscy100)\blur4\t(0,320,\blur0)")
         gap = tw / 2 + 36 * z
         L = max(0.0, min(230 * z, W / 2 - gap - 50 * z))
         if L > 30 * z:
