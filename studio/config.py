@@ -34,11 +34,11 @@ def load_config() -> dict:
 
 
 def apply_v5(cfg: dict) -> dict:
-    """v5.0: "live" was the old default shot pace; an older config.toml gets the new "fast" pace unless
-    [shots] upgrade_pace = false says to keep it."""
+    """v5.0: "live" was the old default shot pace; an older config.toml gets the newer pace unless
+    [shots] upgrade_pace = false says to keep it (v5.2: the calm pace, where pictures hold longer)."""
     sh = cfg.get("shots")
     if isinstance(sh, dict) and str(sh.get("pace", "")).lower() == "live" and sh.get("upgrade_pace", True):
-        sh["pace"] = "fast"
+        sh["pace"] = "calm"
     mo = cfg.get("motion")  # the old default depth strength (0.55) was too gentle to notice
     if isinstance(mo, dict) and float(mo.get("parallax_strength", 0.8) or 0) == 0.55 and mo.get("upgrade_parallax", True):
         mo["parallax_strength"] = 0.8

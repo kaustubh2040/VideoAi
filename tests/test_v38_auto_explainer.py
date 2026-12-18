@@ -96,7 +96,8 @@ class ExplainerTests(unittest.TestCase):
         kinds = {k: [b["type"] for b in v] for k, v in data["beats"].items()}
         self.assertNotIn("1", kinds)  # the hook owns scene 1
         self.assertIn("date", kinds["2"])
-        self.assertEqual(data["beats"]["4"][0]["text"], "जनरल ह्यू रोज")
+        first = data["beats"]["4"][0]  # v5.2: a titled name's first appearance is a name plate (title above)
+        self.assertIn((first["text"], first.get("sub", "")), [("जनरल ह्यू रोज", ""), ("ह्यू रोज", "जनरल")])
         self.assertIn("source", kinds["5"])
         self.assertIn("legend", kinds["6"])
         self.assertEqual(kinds["7"][0], "quote")

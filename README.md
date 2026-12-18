@@ -1,7 +1,19 @@
-# Local Shorts Studio v5.1
+# Local Shorts Studio v5.2
 
 Makes finished, upload-ready YouTube Shorts (Hindi history / mysteries by default) on your own Windows PC,
 using free AI services: research, fact-checked script, images, narration, motion, captions, music and QA.
+
+**New in v5.2: a calmer, clearer History video** ([notes](docs/RELEASE_v5.2.md)): each picture now holds about
+3-6 seconds with slower, gentler moves (no more jumps every 1-2 seconds), and the extra time goes to maps, clocks
+and icons. The script is simple again: one story in time order, short spoken lines, one clear question at the start.
+The 3D move now cuts out the person and moves them as one piece, so faces no longer stretch. About 30 famous people
+(Shivaji Maharaj, Akbar, Rani Lakshmibai, Razia Sultan ...) are drawn with their known look, and a portrait you put in
+the faces folder wins. A new history sound kit (26 sounds: 5 kinds of rain, thunder, fire, water, horses, swords, war
+drums, bells, page turns ...) replaces any meme-style sound. Fire, water, lamps and eyes are marked more carefully.
+New highlight cards: a name plate when a famous person first appears, chapter cards for time jumps ("तीन साल बाद"), a
+battle card with crossed swords, battle maps with moving armies, an old-ink map look, a sun-and-moon sky dial for old
+eras, and fort and oil-lamp icons. Once you connect YouTube, the link is kept in your own user folder (never in git),
+so every new zip stays connected.
 
 **New in v5.1: a cleaner, checked History video** ([notes](docs/RELEASE_v5.1.md)): the full-screen map now
 really shows (v5.0 fell back to the small corner map), and the spoken year rides on its place name

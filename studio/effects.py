@@ -34,7 +34,7 @@ from . import asset_library, explainer, fx_graphics, gazetteer, map_stage, parti
 PARCHMENT_LOOKS = {"folk_legend", "mystery_night", "tragedy_emotional"}
 
 FILENAME = "effects_plan.json"
-GRAPHICS = ("map", "route", "clock", "timelapse", "timeline")
+GRAPHICS = ("map", "route", "clock", "timelapse", "timeline", "skydial")
 WEATHER = particles.EFFECTS
 
 NUM_WORDS = {"एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पाँच": 5, "पांच": 5, "छह": 6, "छः": 6, "छ": 6, "सात": 7,
@@ -134,6 +134,28 @@ def detect_clock(text: str) -> dict | None:
     return None
 
 
+# v5.2: a time of day said without a clock ("भोर होते ही", "आधी रात") -> the sun or the moon on the sky dial
+DAYPARTS = [(r"आधी रात|मध्यरात्रि|मध्य रात्रि", 0), (r"भोर|सूर्योदय|पौ फटते|पौ फटी|तड़के", 6), (r"सुबह|सवेरे", 8),
+            (r"दोपहर", 13), (r"सूर्यास्त|शाम ढल|सांझ|साँझ|गोधूलि", 18), (r"शाम", 17), (r"रात के अंधेरे|अंधेरी रात|रात", 21)]
+BATTLE_WORDS = re.compile(r"युद्ध|लड़ाई|जंग|हमला|हमले|आक्रमण|घेराबंदी|घेर लिया|चढ़ाई|मोर्चा|संग्राम|भिड़ंत|"
+                          r"\bbattle\b|\bsiege\b|\battack")
+
+
+SKY_ERAS = {"ancient", "sultanate", "vijayanagara", "maratha", "mughal", "rajput"}  # before wall clocks
+
+
+def detect_daypart(text: str) -> dict | None:
+    t = FIGURATIVE.sub(" ", str(text))
+    for rx, hour in DAYPARTS:
+        m = re.search(rf"(?:^|[\s,])((?:{rx})\S*(?:\s+(?:होते|ढलते|हुई|हुए|होने)\S*)?)", t)
+        if m:
+            phrase = m.group(1).strip(",।.!?")
+            if hour == 21 and re.search(r"रातों|रात-दिन|रात दिन|दिन-रात|दिन रात", t):
+                continue  # "दिन-रात मेहनत" is not a time of day
+            return {"hour": hour, "minute": 0, "label": phrase, "anchor": phrase.split()[0]}
+    return None
+
+
 def detect_hours(text: str) -> dict | None:
     t = str(text).translate(_DEV)
     m = re.search(r"(\d{1,2}|" + "|".join(NUM_WORDS) + r")\s+(घंटे|घंटों|घंटा|घण्टे|पहर)", t)
@@ -177,6 +199,9 @@ def plan(plan_doc: dict, scenes: list[dict], template: dict | None, *, cfg: dict
     ec = (cfg or {}).get("effects", {})
     min_effects = int(ec.get("min_effects", 3))
     max_graphics = int(ec.get("max_graphics", 3))
+    calm = str((cfg or {}).get("shots", {}).get("pace", "calm")).lower() == "calm"
+    if calm:  # v5.2: pictures hold longer, so the calmer frames carry one more map/clock/timeline
+        max_graphics += int(ec.get("calm_extra_graphics", 1))
     max_weather = int(ec.get("max_weather", 4))
     pscenes = plan_doc.get("scenes", [])
     offsets, t = [], 0.0
@@ -184,7 +209,7 @@ def plan(plan_doc: dict, scenes: list[dict], template: dict | None, *, cfg: dict
         offsets.append(t)
         t += float(s["audio"]["duration"])
     total = t
-    big_beats = {"date", "stat", "place", "quote", "versus", "callout", "keyword", "question"}
+    big_beats = {"date", "stat", "place", "quote", "versus", "callout", "keyword", "question", "intro", "chapter"}
     beats = (beat_plan or {}).get("beats", {})
     cands = []
     all_years = []
@@ -202,13 +227,20 @@ def plan(plan_doc: dict, scenes: list[dict], template: dict | None, *, cfg: dict
             year_here = YEAR_RE.findall(text.translate(_DEV))
             if year_here and not route:  # v5.1: "पुणे • 1663", so the year is not lost to the map
                 places = [{**places[0], "year": year_here[0]}] + places[1:]
-            cands.append({"type": "route" if route else "map", "scene": i + 1, "score": 3.2 if route else 2.6,
+            battle = (not route) and bool(BATTLE_WORDS.search(text)) and ec.get("battle_maps", True)
+            cands.append({"type": "route" if route else "map", "scene": i + 1,
+                          "score": (3.2 if route else 2.6) + (0.3 if battle else 0.0),
                           "places": places[:2] if route else places[:1], "anchor": anchor,
-                          "at": s0 + _word_time(words, anchor, 0.25)})
+                          "at": s0 + _word_time(words, anchor, 0.25), **({"battle": True} if battle else {})})
         ck = detect_clock(text)
         if ck and not last:
             cands.append({"type": "clock", "scene": i + 1, "score": 3.0, **ck,
                           "at": s0 + _word_time(words, ck["anchor"], 0.25)})
+        if not ck and not last and ec.get("sky_dial", True):
+            dp = detect_daypart(text)
+            if dp:
+                cands.append({"type": "skydial", "scene": i + 1, "score": 2.3, **dp,
+                              "at": s0 + _word_time(words, dp["anchor"], 0.25)})
         hr = detect_hours(text)
         if hr and not last:
             cands.append({"type": "timelapse", "scene": i + 1, "score": 2.7, **hr,
@@ -229,8 +261,8 @@ def plan(plan_doc: dict, scenes: list[dict], template: dict | None, *, cfg: dict
     for c in cands:
         if prefer_maps and c["type"] in ("map", "route"):
             c["score"] += 0.8
-    max_assets = int(ec.get("max_assets", 5))
-    strong = {"date", "stat", "quote", "source", "callout", "versus", "place"}
+    max_assets = int(ec.get("max_assets", 5)) + (int(ec.get("calm_extra_assets", 2)) if calm else 0)
+    strong = {"date", "stat", "quote", "source", "callout", "versus", "place", "intro", "chapter"}
     strong_beat_scenes = {int(k) for k, v in beats.items() if any(b.get("type") in strong for b in v)}
     face_scenes = {i + 1 for i, ps in enumerate(pscenes[:len(scenes)]) if ps.get("has_main_character")} \
         if ec.get("icons_avoid_people", True) else set()
@@ -271,7 +303,7 @@ def plan(plan_doc: dict, scenes: list[dict], template: dict | None, *, cfg: dict
             if len(used_graphic_scenes) >= max_graphics or c["scene"] in used_graphic_scenes \
                     or c["scene"] in avoid_scenes:
                 continue
-            group = {"timelapse": "clock", "route": "map"}.get(c["type"], c["type"])  # one clock face per video
+            group = {"timelapse": "clock", "route": "map", "skydial": "clock"}.get(c["type"], c["type"])  # one clock face per video
             if group == "map":  # a second map must show somewhere new, not the same pin again
                 names = {p["name"] for p in c["places"]}
                 if any(names <= {p["name"] for p in ch.get("places", [])} for ch in chosen
@@ -279,7 +311,9 @@ def plan(plan_doc: dict, scenes: list[dict], template: dict | None, *, cfg: dict
                     continue
             if seen_kinds.get(group, 0) >= (2 if group == "map" else 1):
                 continue
-            want = {"map": 3.0, "route": 3.6, "clock": 2.7, "timelapse": 2.9, "timeline": 2.7}[c["type"]]
+            want = {"map": 3.0, "route": 3.6, "clock": 2.7, "timelapse": 2.9, "timeline": 2.7, "skydial": 2.9}[c["type"]]
+            if c["type"] == "map" and c.get("battle"):
+                want = 3.4
             a = max(c["at"] - 0.1, settle, hook_end + 0.15)
             limit = s1 - 0.06
             nxt_has_beat = any(b.get("type") in big_beats for b in beats.get(str(c["scene"] + 1), []))
@@ -316,6 +350,19 @@ def plan(plan_doc: dict, scenes: list[dict], template: dict | None, *, cfg: dict
             weather_scenes.add(i + 1)
             chosen.append({"type": pick, "scene": i + 1, "score": 0.5, "anchor": "", "at": s0,
                            "start": round(s0, 3), "end": round(s1, 3), "filler": True})
+    if ec.get("old_era_sky_dial", True):  # v5.2: no wall clocks before ~1800: the sky tells the time instead
+        try:
+            from . import era_look
+            key = era_look.era_key(plan_doc)
+            inky = key in era_look.OLD_ERAS
+            old = key in SKY_ERAS or (not key and bool(all_years) and max(all_years) < 1800)
+        except Exception:
+            old = inky = False
+        for c in chosen:
+            if old and c["type"] in ("clock", "timelapse"):
+                c["dial"] = "sky"
+            if inky and c["type"] in ("map", "route"):
+                c["map_style"] = "ink"
     chosen.sort(key=lambda c: c["start"])
     return {"items": chosen, "moves": edit_moves(pscenes, scenes, offsets, total, chosen, cfg),
             "min_ok": len(chosen) >= min_effects, "total": round(total, 3)}
@@ -331,6 +378,8 @@ def edit_moves(pscenes: list[dict], scenes: list[dict], offsets: list[float], to
     if not ec.get("edit_moves", True):
         return []
     max_p = int(ec.get("max_punches", 4))
+    if str((cfg or {}).get("shots", {}).get("pace", "calm")).lower() == "calm":
+        max_p = min(max_p, int(ec.get("calm_punches", 2)))  # v5.2: fewer quick push-ins on a calm edit
     blocked = [(float(c["start"]) - 0.6, float(c["end"]) + 0.3) for c in chosen if c.get("asset") == "cannon"]
     moves, last = [], -9.0
     for i, ps in enumerate(pscenes[:len(scenes)]):
@@ -362,10 +411,11 @@ def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | Non
     """Decide + render: ASS events, overlay clips, sound cues. Never raises (returns empty on failure)."""
     folder = Path(folder)
     W, H, fps = int(rc.get("width", 1080)), int(rc.get("height", 1920)), int(rc.get("fps", 30))
-    sig = hashlib.sha1(json.dumps(["v5.1", [s.get("narration", "") for s in plan_doc.get("scenes", [])],
+    sig = hashlib.sha1(json.dumps(["v5.2", [s.get("narration", "") for s in plan_doc.get("scenes", [])],
                                    [round(float(s["audio"]["duration"]), 3) for s in scenes],
                                    (template or {}).get("name"), sorted(avoid_scenes),
-                                   (cfg or {}).get("effects", {})], ensure_ascii=False, default=str).encode()).hexdigest()[:16]
+                                   (cfg or {}).get("effects", {}), (cfg or {}).get("shots", {}).get("pace")],
+                                  ensure_ascii=False, default=str).encode()).hexdigest()[:16]
     cache = folder / FILENAME
     decided = None
     if cache.is_file():
@@ -397,6 +447,11 @@ def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | Non
 
     screen: list[dict] = []
     ecfg = (cfg or {}).get("effects", {})
+    sounded: set = set()  # v5.2: (scene, sound family) already given a bed, so nothing plays twice
+    try:
+        from . import audio as audio_mod
+    except Exception:  # pragma: no cover
+        audio_mod = None
     stage_on = bool(ecfg.get("map_stage", True)) and map_stage.available()
     for it in decided["items"]:
         kind, a, b = it["type"], float(it["start"]), float(it["end"])
@@ -450,20 +505,37 @@ def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | Non
                     cue("paper", a + 0.2, -18)
                     for t_pin in it["stage"]["pin_times"]:
                         cue("pop", t_pin, -13)
+                    if it.get("battle") and kind == "map":  # v5.2: drums under the arrows, a clash as swords land
+                        t_b = max(it["stage"]["pin_times"][0] + 0.25, it["stage"]["still_from"])
+                        if t_b < b - 1.0:
+                            cue("war_drums", t_b, -25, dur=min(2.4, b - t_b), loop=True, fade=0.4)
+                            cue("sword_clash", t_b + 0.75, -15)
                     if kind == "route":
                         cue("swoosh_low", it["stage"]["pin_times"][0] + 0.1, -17)
                 except Exception as exc:
                     log(f"  ! full-screen map skipped, using the small map: {str(exc)[:120]}")
                     it.pop("stage", None)
             if kind in ("map", "route") and not it.get("stage"):
-                fx_graphics.map_events(cv, a, b, it["places"], route=(kind == "route"))
+                fx_graphics.map_events(cv, a, b, it["places"], route=(kind == "route"), battle=bool(it.get("battle")),
+                                       style=it.get("map_style", ""))
                 cue("paper", a, -16)
-                cue("pop", a + 0.62, -14)
+                if it.get("battle") and kind == "map":
+                    cue("war_drums", a + 0.3, -25, dur=min(2.4, b - a - 0.3), loop=True, fade=0.4)
+                    cue("sword_clash", a + 1.1, -15)
+                else:
+                    cue("pop", a + 0.62, -14)
                 if kind == "route":
                     cue("swoosh_low", a + 0.5, -16)
                     cue("pop", a + 0.55 + min(1.6, max(0.9, (b - a) * 0.45)) + 0.62, -14)
             elif kind in ("map", "route"):
                 pass
+            elif kind == "skydial" or (kind in ("clock", "timelapse") and it.get("dial") == "sky"):
+                hour, start_h = _sky_hours(it)
+                land = fx_graphics.skydial_events(cv, a, b, hour=hour, start_hour=start_h, label=it.get("label", ""))
+                cue("cloth_swish", a + 0.3, -22)
+                if 4.5 <= hour % 24 <= 9 and "birds" not in str(pscenes[it["scene"] - 1].get("ambience", "")).lower():
+                    cue("birds", a + 0.2, -27, dur=min(2.6, b - a), loop=True, fade=0.5)
+                cue("bell_soft", land + 0.05, -21)
             elif kind == "clock":
                 ticks = fx_graphics.clock_events(cv, a, b, hour=it["hour"], minute=it.get("minute", 0),
                                                  label=it.get("label", ""))
@@ -493,15 +565,21 @@ def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | Non
                 particles.render(kind, length, out, fps=fps, seed=seed, strikes=strikes)
                 overlays.append({"path": str(out), "start": a, "end": b, "effect": kind})
                 amb = str(pscenes[it["scene"] - 1].get("ambience", "")).lower() if it["scene"] - 1 < len(pscenes) else ""
-                if kind in ("rain", "storm") and "rain" not in amb:
-                    cue("rain_loop", a, -24, dur=b - a, loop=True, fade=0.4)
+                if kind in ("rain", "storm") and "rain" not in amb:  # v5.2: six rains, picked by the words
+                    text = _scene_text(pscenes[it["scene"] - 1]) if it["scene"] - 1 < len(pscenes) else ""
+                    rain = audio_mod.rain_variant(kind, text, seed) if audio_mod else "rain_loop"
+                    cue(rain if rain in synth else "rain_loop", a, -24, dur=b - a, loop=True, fade=0.4)
+                    sounded.add((it["scene"], "rain"))
                 if kind in ("storm", "lightning"):
-                    for s_ in strikes or []:
-                        cue("thunder", a + s_ + 0.12, -11)
+                    for n, s_ in enumerate(strikes or []):
+                        name = ("thunder_crack" if kind == "lightning" else "thunder") if n == 0 else "thunder_far"
+                        cue(name if name in synth else "thunder", a + s_ + 0.12, -11 if n == 0 else -14)
                 if kind in ("dust", "snow") and "wind" not in amb:
                     cue("wind_loop", a, -25, dur=b - a, loop=True, fade=0.5)
+                    sounded.add((it["scene"], "wind"))
                 if kind == "embers" and "fire" not in amb:
                     cue("fire_loop", a, -26, dur=b - a, loop=True, fade=0.4)
+                    sounded.add((it["scene"], "fire"))
                 if kind == "fog" and (template or {}).get("name") == "mystery_night":
                     cue("drone_dark", a, -28, dur=b - a, loop=True, fade=0.8)
             else:
@@ -514,6 +592,29 @@ def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | Non
                           "filler": bool(it.get("filler"))})
         except Exception as exc:  # one effect must never stop the video
             log(f"  ! effect {kind} in scene {it.get('scene')} skipped: {str(exc)[:140]}")
+    if ecfg.get("living_sounds", True):  # v5.2: what moves on screen is heard too, quietly, only in its scene
+        off = 0.0
+        for i, sc in enumerate(scenes, 1):
+            dur = float(sc["audio"]["duration"])
+            live = set(sc.get("fx_used") or sc.get("fx") or [])
+            try:
+                from . import living
+                live |= set(living.list_masks(folder / "images" / f"scene_{i:02d}.png"))
+            except Exception:
+                pass
+            amb = str(pscenes[i - 1].get("ambience", "")).lower() if i - 1 < len(pscenes) else ""
+            text = _scene_text(pscenes[i - 1]) if i - 1 < len(pscenes) else ""
+            for fam, names, name, gain in LIVING_SOUNDS:
+                if not (live & names) or (i, fam) in sounded or fam in amb:
+                    continue
+                if fam == "rain":
+                    name = audio_mod.rain_variant("rain", text, i) if audio_mod else name
+                if name in synth:
+                    cue(name, off + 0.05, gain, dur=max(0.6, dur - 0.1), loop=True, fade=0.45)
+                    sounded.add((i, fam))
+                    if fam in ("fire", "rain"):
+                        break  # one bed per scene is enough; a second would muddy the voice
+            off += dur
     if ecfg.get("hook_drone", True) and hook_end > 0.5:  # v5.0: a low drone under the hook line
         cue("drone_dark", 0.0, -27, dur=hook_end + 0.6, loop=True, fade=0.5)
     if ecfg.get("evidence_card", True):  # v5.0: the real photo lands like evidence, with a stamp
@@ -540,11 +641,56 @@ def build(folder: Path, plan_doc: dict, scenes: list[dict], template: dict | Non
         elif mv["type"] == "flashback":
             cue("rewind", float(mv["start"]), -16)
     graphic_scenes = {s["scene"] for s in shown if s["type"] in GRAPHICS or s.get("kind") == asset_library.ICON}
+    if ecfg.get("card_sounds", True) and beat_plan:  # v5.2: each top card lands with a quiet period sound
+        off = 0.0
+        for i, sc in enumerate(scenes, 1):
+            dur = float(sc["audio"]["duration"])
+            if i not in graphic_scenes:
+                words = [{**w, "start": float(w["start"]) + off, "end": float(w["end"]) + off}
+                         for w in (sc["audio"].get("words") or [])]
+                for bt in (beat_plan.get("beats") or {}).get(str(i), []):
+                    key = "versus_battle" if bt.get("type") == "versus" and bt.get("style") == "battle" else bt.get("type")
+                    win = explainer._beat_window(bt, words, off, off + dur, hook_end)
+                    if win:
+                        for name, dt, gain in CARD_SOUNDS.get(key, ()):
+                            cue(name, win[0] + dt, gain)
+            off += dur
     log(f"  effects: {len(shown)} ({', '.join(s['type'] for s in shown) or 'none'})"
         + (f"; edit moves: {len(decided.get('moves') or [])}" if decided.get("moves") else ""))
     return {"ass": [], "graphics": graphics, "overlays": overlays, "cues": cues, "shown": shown, "screen": screen,
             "moves": decided.get("moves") or [],
             "graphic_scenes": sorted(graphic_scenes), "min_ok": len(shown) >= int((cfg or {}).get("effects", {}).get("min_effects", 3))}
+
+
+# v5.2: the sound each top card makes as it lands (period sounds, well under the voice)
+CARD_SOUNDS = {
+    "intro": [("cloth_swish", 0.0, -21), ("bell_soft", 0.45, -24)],
+    "chapter": [("page_turn", 0.05, -19), ("drum_low", 0.25, -24)],
+    "versus_battle": [("sword_clash", 0.32, -16)],
+    "versus": [("drum_low", 0.3, -22)],
+    "date": [("quill", 0.1, -24)],
+    "stat": [("drum_low", 0.1, -25)],
+    "place": [("pin_thud", 0.25, -21)],
+    "quote": [("page_turn", 0.0, -24)],
+}
+
+
+def _sky_hours(it: dict) -> tuple[float, float | None]:
+    """(hour the sun/moon settles at, hour it starts from) for a sky dial item."""
+    if it.get("type") == "timelapse":
+        hrs = float(it.get("hours", 6))
+        return (6 + min(hrs, 12)) % 24, 6.0
+    return float(it.get("hour", 12)) % 24 + float(it.get("minute", 0)) / 60, None
+
+
+# v5.2: living effects on the picture -> a quiet bed in that scene (family, effects, sound, dB)
+LIVING_SOUNDS = [
+    ("fire", {"fire", "embers"}, "fire_loop", -27),
+    ("lamp", {"flicker", "light"}, "fire_small", -30),
+    ("rain", {"rain"}, "rain_loop", -26),
+    ("water", {"water"}, "water_lap", -28),
+    ("wind", {"dust", "smoke", "fog", "clouds", "flag", "foliage"}, "wind_soft", -31),
+]
 
 
 def trim_beats(beat_plan: dict | None, graphic_scenes: list[int]) -> dict | None:
@@ -577,6 +723,20 @@ def graphic_events(fx: dict | None, scenes: list[dict], rc: dict, log=print) -> 
                 stage_labels(cv, it, b)
                 it["placed"] = [0, 0, W, H]
                 it["covers_face"] = False
+            elif kind == "skydial" or (kind in ("clock", "timelapse") and it.get("dial") == "sky"):
+                label = it.get("label", "")
+                w, h = fx_graphics.skydial_box(cv, label)
+                R = round(fx_graphics.SKY_R * z)
+                for scale in (1.0, 0.85, 0.72):
+                    ws, hs = round(w * scale), round(h * scale)
+                    x, y, cost = layout.best_spot(W, H, ws, hs, boxes)
+                    if layout.face_cover(x, y, ws, hs, W, H, boxes) < 0.04:
+                        break
+                Rs = round(R * scale)
+                hour, start_h = _sky_hours(it)
+                fx_graphics.skydial_events(cv, a, b, hour=hour, start_hour=start_h, label=label,
+                                           centre=(x + ws // 2, y + round(10 * z) + Rs + round(40 * z * scale)), radius=Rs)
+                it["placed"] = [x, y, ws, hs]
             elif kind in ("map", "route"):
                 size = fx_graphics.map_size(W)
                 for scale in (1.0, 0.85, 0.72):
@@ -584,7 +744,8 @@ def graphic_events(fx: dict | None, scenes: list[dict], rc: dict, log=print) -> 
                     x, y, cost = layout.best_spot(W, H, s_, s_ + round(40 * z), boxes)
                     if layout.face_cover(x, y, s_, s_, W, H, boxes) < 0.04:
                         break
-                fx_graphics.map_events(cv, a, b, it["places"], route=(kind == "route"), pos=(x, y), size=s_)
+                fx_graphics.map_events(cv, a, b, it["places"], route=(kind == "route"), pos=(x, y), size=s_,
+                                       battle=bool(it.get("battle")), style=it.get("map_style", ""))
                 it["placed"] = [x, y, s_, s_]
             elif kind in ("clock", "timelapse"):
                 label = it.get("label", "")
@@ -640,6 +801,11 @@ def stage_labels(cv, it: dict, b: float) -> None:
     """v5.0: place names on the full-screen map, written as spoken, once the camera has stopped."""
     st = it["stage"]
     z = cv.z
+    if it.get("battle") and it.get("type") == "map" and st["screen"]:  # v5.2: arrows and swords on the place
+        px, py = st["screen"][0]
+        t_b = max(st["pin_times"][0] + 0.25, st["still_from"]) if st["pin_times"] else st["still_from"]
+        if t_b < b - 1.0:
+            fx_graphics.battle_marks(cv, t_b, b, px, py, z * 1.15)
     for k, (p, (px, py)) in enumerate(zip(it["places"], st["screen"])):
         label = explainer._safe(fx_graphics.place_label(p), 30)
         if not label:

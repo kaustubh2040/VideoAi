@@ -92,24 +92,115 @@ def estimate_depth(img: np.ndarray, log=print) -> np.ndarray:
 
 
 # ---------------------------------------------------------------- masks
-def fire_mask(img: np.ndarray) -> np.ndarray:
-    """Bright, saturated orange areas that glow above their surroundings (flames, torches)."""
+def _boxes_mask(shape, boxes, grow: float = 0.12) -> np.ndarray | None:
+    """Normalised [x0, y0, x1, y1] boxes -> a 0/1 area mask (grown a little), or None without boxes."""
+    if not boxes:
+        return None
+    h, w = shape[:2]
+    m = np.zeros((h, w), np.uint8)
+    for b in boxes:
+        try:
+            x0, y0, x1, y1 = (float(v) for v in b[:4])
+        except (TypeError, ValueError):
+            continue
+        gx, gy = (x1 - x0) * grow, (y1 - y0) * grow
+        m[max(0, int((y0 - gy) * h)):min(h, int((y1 + gy) * h) + 1),
+          max(0, int((x0 - gx) * w)):min(w, int((x1 + gx) * w) + 1)] = 1
+    return m if m.any() else None
+
+
+def _face_guard(shape, faces, body: bool = False) -> np.ndarray:
+    """1 where nothing may move: each face (and, for water/smoke, the body under it)."""
+    h, w = shape[:2]
+    g = np.zeros((h, w), np.uint8)
+    for x, y, fw, fh in faces or []:
+        x0, y0 = max(0, int(x - fw * 0.3)), max(0, int(y - fh * 0.4))
+        x1, y1 = min(w, int(x + fw * 1.3)), min(h, int(y + fh * (4.5 if body else 1.4)))
+        g[y0:y1, x0:x1] = 1
+    return g
+
+
+def _intel_boxes(intel: dict | None, *effects: str) -> list:
+    return [m.get("box") for m in (intel or {}).get("motion") or []
+            if isinstance(m, dict) and m.get("effect") in effects and m.get("box")]
+
+
+def fire_mask(img: np.ndarray, boxes=None, faces=None) -> np.ndarray:
+    """v5.2: only real flames. A flame is a warm, bright area that glows above its surroundings, has a
+    brighter core, an uneven edge and is taller than a thin line; saffron cloth, a sunset or a warm wall
+    fail at least one of these. When the picture's marks say where the fire or lamp is, nothing outside
+    those boxes is touched; faces never are."""
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     h, s, v = (hsv[..., i].astype(np.int16) for i in range(3))
+    H, W = img.shape[:2]
     local = v - cv2.GaussianBlur(hsv[..., 2], (0, 0), 21).astype(np.int16)
-    m = (((h <= 30) | (h >= 172)) & (s > 120) & (v > 215) & (local > 12)).astype(np.uint8) * 255
-    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    m = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 25)), anchor=(4, 20))  # reach flame tips
-    return cv2.GaussianBlur(m, (0, 0), 5).astype(np.float32) / 255.0
+    warm = ((h <= 32) | (h >= 172)) & (s > 90) & (v > 175) & (local > 8)
+    core = warm & (v > 220) & (local > 16)
+    hot = cv2.dilate(((v > 232) & (s < 140)).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0  # white-hot centre
+    area_m = _boxes_mask(img.shape, boxes)
+    if area_m is not None:
+        warm &= area_m > 0
+    if faces:
+        warm &= _face_guard(img.shape, faces) == 0
+    m = cv2.morphologyEx(warm.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(m, 8)
+    keep = np.zeros((H, W), np.uint8)
+    for i in range(1, n):
+        x, y, w, hh, area = (int(z) for z in stats[i, :5])
+        if area < max(30, H * W * 0.00008):
+            continue
+        reg = labels == i
+        c = int(np.count_nonzero(core & reg))
+        if c < 8 or c / area < 0.05:
+            continue  # no bright core: warm cloth or stone, not a flame
+        if int(np.count_nonzero(hot & reg)) < max(4, 0.08 * area):
+            continue  # a flame has a near-white centre; sunlit stone and saffron cloth do not
+        if area > H * W * 0.12 and area_m is None:
+            continue  # a huge warm area without a mark is a sunset or a wall
+        if float(v[reg].std()) < 14:
+            continue  # flat colour: a banner or a painted shape
+        pad = max(6, int(0.6 * max(w, hh)))
+        box = (slice(max(0, y - pad), min(H, y + hh + pad)), slice(max(0, x - pad), min(W, x + w + pad)))
+        ring = ~reg[box] & ~warm[box]
+        if ring.any() and float(v[reg].mean()) - float(v[box][ring].mean()) < 45:
+            continue  # it does not glow against its surroundings: sunlit stone, sand or a map
+        keep[reg] = 255
+    if not keep.any():
+        return np.zeros((H, W), np.float32)
+    keep = cv2.dilate(keep, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 25)), anchor=(4, 20))  # flame tips
+    if faces:
+        keep[_face_guard(img.shape, faces) > 0] = 0
+    return cv2.GaussianBlur(keep, (0, 0), 5).astype(np.float32) / 255.0
 
 
-def water_mask(img: np.ndarray, depth: np.ndarray) -> np.ndarray:
+def water_mask(img: np.ndarray, depth: np.ndarray, boxes=None, faces=None) -> np.ndarray:
+    """v5.2: water is the smooth, blue-green or reflective area in the lower picture that reaches the
+    bottom or the marked water box, never a blue robe or a person standing in it."""
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     h, w = img.shape[:2]
-    lower = np.zeros((h, w), np.float32)
-    lower[int(h * 0.5):] = 1
-    m = ((hsv[..., 0] >= 80) & (hsv[..., 0] <= 130) & (hsv[..., 1] > 35)).astype(np.float32) * lower
-    return cv2.GaussianBlur(m, (0, 0), 8)
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    texture = cv2.GaussianBlur(np.abs(cv2.Laplacian(gray, cv2.CV_32F)), (0, 0), 6)
+    smooth = texture < np.percentile(texture, 70)
+    colour = (hsv[..., 0] >= 78) & (hsv[..., 0] <= 132) & (hsv[..., 1] > 45) & (hsv[..., 2] > 55)
+    area_m = _boxes_mask(img.shape, boxes, grow=0.05)
+    if area_m is not None:
+        # inside a marked water box the colour may be grey or golden (reflections), so it is the box
+        # minus edges and people
+        m = (area_m > 0) & (smooth | colour)
+    else:
+        lower = np.zeros((h, w), bool)
+        lower[int(h * 0.5):] = True
+        m = colour & smooth & lower
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8), 8)
+        ok = np.zeros((h, w), bool)
+        for i in range(1, n):
+            x, y, bw, bh, area = (int(z) for z in stats[i, :5])
+            if area > h * w * 0.01 and (y + bh >= h * 0.9 or bw > w * 0.45):
+                ok |= labels == i  # wide or reaching the bottom: a river or sea, not a garment
+        m = ok
+    if faces:
+        m &= _face_guard(img.shape, faces, body=True) == 0
+    return cv2.GaussianBlur(m.astype(np.float32), (0, 0), 8)
 
 
 def _fractal_noise(h, w, rng, octaves=4) -> np.ndarray:
@@ -187,8 +278,16 @@ class Particles:
 
 
 # ---------------------------------------------------------------- camera paths
-def _camera(motion, t, opening):
-    """Returns zoom, offset_x, offset_y (fractions of the margin), parallax strength."""
+def _camera(motion, t, opening, scale: float = 1.0):
+    """Returns zoom, offset_x, offset_y (fractions of the margin).
+    v5.2: `scale` ([motion] move_scale, default 0.85) makes every move gentler, since a picture now holds
+    for its whole sentence: 15% less zoom and slide reads as a calm film camera, not a fast slideshow."""
+    z, ox, oy = _camera_path(motion, t, opening)
+    k = max(0.3, min(1.2, float(scale)))
+    return 1 + (z - 1) * k, ox * k, oy * k
+
+
+def _camera_path(motion, t, opening):
     e = (1 - math.cos(math.pi * t)) / 2
     a = 0.14 if opening else 0.085
     if motion == "zoom_out":
@@ -248,10 +347,29 @@ def find_faces(img: np.ndarray) -> list[tuple[int, int, int, int]]:
         h, w = img.shape[:2]
         factor = min(1.0, 480.0 / max(w, h))
         gray = cv2.cvtColor(cv2.resize(img, None, fx=factor, fy=factor), cv2.COLOR_BGR2GRAY)
-        found = cascade.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=4, minSize=(20, 20))
+        found = [tuple(f) for f in cascade.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=4, minSize=(20, 20))]
+        # v5.2: faces turned to the side (most film stills) were missed, so the 3D layer and the
+        # "no icons on faces" rule did not know they were there
+        prof = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_profileface.xml")
+        if not prof.empty():
+            gw = gray.shape[1]
+            side = [tuple(f) for f in prof.detectMultiScale(gray, 1.12, 5, minSize=(24, 24))]
+            side += [(gw - x - w, y, w, h) for x, y, w, h in prof.detectMultiScale(cv2.flip(gray, 1), 1.12, 5,
+                                                                                  minSize=(24, 24))]
+            for f in side:
+                if not any(_overlap(f, g) > 0.3 for g in found):
+                    found.append(f)
         return [tuple(int(v / factor) for v in f) for f in found]
     except Exception:
         return []
+
+
+def _overlap(a, b) -> float:
+    ax0, ay0, aw, ah = a
+    bx0, by0, bw, bh = b
+    ix = max(0, min(ax0 + aw, bx0 + bw) - max(ax0, bx0))
+    iy = max(0, min(ay0 + ah, by0 + bh) - max(ay0, by0))
+    return ix * iy / float(min(aw * ah, bw * bh) or 1)
 
 
 def find_eyes(img: np.ndarray, faces) -> list[tuple[float, float, float, float]]:
@@ -270,7 +388,14 @@ def find_eyes(img: np.ndarray, faces) -> list[tuple[float, float, float, float]]
             eyes = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=6,
                                             minSize=(max(6, fw // 10), max(6, fw // 10)), maxSize=(fw // 2, fw // 2))
             eyes = sorted(eyes, key=lambda e: -e[2])[:2]
-            if len(eyes) == 2 and abs(eyes[0][1] - eyes[1][1]) < fh * 0.12:
+            if len(eyes) == 2:  # v5.2: a real pair only (eyebrows, nostrils and jewels are not eyes)
+                (ax, ay, aw, ah), (bx, by, bw, bh) = sorted(eyes, key=lambda e: e[0])
+                gap = (bx + bw / 2) - (ax + aw / 2)
+                if not (abs(ay - by) < fh * 0.1 and 0.22 * fw < gap < 0.62 * fw
+                        and max(aw, bw) / max(1, min(aw, bw)) < 1.5
+                        and ax + aw / 2 < fw * 0.55 and bx + bw / 2 > fw * 0.45
+                        and fh * 0.18 < (ay + ah / 2) < fh * 0.52):
+                    continue
                 for ex, ey, ew, eh in eyes:
                     out.append((x + ex + ew / 2, y + ey + eh * 0.55, ew * 0.9, eh * 0.55))
     except Exception:
@@ -292,6 +417,113 @@ def alive_maps(canvas: np.ndarray, depth: np.ndarray, faces, eyes):
     if eyes:
         eye_mask = cv2.GaussianBlur(eye_mask, (0, 0), max(1.5, eyes[0][2] * 0.08))
     return near, eye_mask
+
+
+def _box_px(box, Wc: int, Hc: int):
+    x0, y0, x1, y1 = [float(v) for v in box]
+    return int(max(0, x0 * Wc)), int(max(0, y0 * Hc)), int(min(Wc, x1 * Wc)), int(min(Hc, y1 * Hc))
+
+
+def subject_layer(canvas: np.ndarray, depth: np.ndarray, faces, intel: dict | None = None,
+                  log=print) -> tuple[np.ndarray | None, str]:
+    """v5.2: the main character cut out as ONE layer, so the 3D camera moves it rigidly.
+
+    v5.0 warped every pixel by its depth; where the depth was soft (a face against a wall, a shoulder) the
+    picture stretched. Now the character is found first (AI-marked subject and faces, the face detector,
+    the near part of the depth map), cut out with GrabCut, and moved as a whole in front of the background.
+    Returns (alpha 0..1 or None, kind): kind 'layer' (one character), 'closeup' (the character fills the
+    picture: move the whole frame, no depth warp), 'crowd' (many people: gentle depth only) or 'none'."""
+    Hc, Wc = depth.shape
+    intel = intel or {}
+    boxes = [tuple(f) for f in faces]  # (x, y, w, h) in canvas pixels
+    for fb in intel.get("faces") or []:
+        try:
+            x0, y0, x1, y1 = _box_px(fb, Wc, Hc)
+            if x1 - x0 > 4 and y1 - y0 > 4:
+                boxes.append((x0, y0, x1 - x0, y1 - y0))
+        except (TypeError, ValueError):
+            continue
+    subj = (intel.get("subject") or {}).get("box")
+    if len(boxes) >= 4 and not subj:
+        return None, "crowd"
+    big = [b for b in boxes if b[2] * b[3] > 0.07 * Wc * Hc]
+    if big:
+        return None, "closeup"
+    f = 0.25
+    sw, sh = max(32, int(Wc * f)), max(32, int(Hc * f))
+    small = cv2.resize(canvas, (sw, sh), interpolation=cv2.INTER_AREA)
+    d = cv2.resize(depth, (sw, sh), interpolation=cv2.INTER_AREA)
+    mask = np.full((sh, sw), cv2.GC_PR_BGD, np.uint8)
+    mask[d < np.percentile(d, 30)] = cv2.GC_BGD
+    mask[d > np.percentile(d, 75)] = cv2.GC_PR_FGD
+    seeds = np.zeros((sh, sw), np.uint8)
+    if subj:
+        try:
+            x0, y0, x1, y1 = _box_px(subj, sw, sh)
+            region = mask[y0:y1, x0:x1]
+            region[region == cv2.GC_BGD] = cv2.GC_PR_BGD
+            mask[y0:y1, x0:x1][d[y0:y1, x0:x1] > np.percentile(d, 50)] = cv2.GC_PR_FGD
+            seeds[y0:y1, x0:x1] = 1
+        except (TypeError, ValueError):
+            pass
+    for x, y, w, h in boxes:
+        if w < 0.075 * Wc and subj:
+            continue  # a small face far behind the main character is part of the background
+        if w < 0.05 * Wc:
+            continue  # too small to be the main character
+        x, y, w, h = int(x * f), int(y * f), max(2, int(w * f)), max(2, int(h * f))
+        bx0, bx1 = max(0, x - w // 2), min(sw, x + w + w // 2)
+        by1 = min(sh, y + h * 4)
+        body = mask[y:by1, bx0:bx1]
+        body[body != cv2.GC_FGD] = cv2.GC_PR_FGD  # the body under the face is probably the character
+        ix, iy = max(0, x + w // 6), max(0, y + h // 6)
+        mask[iy:y + h - h // 6, ix:x + w - w // 6] = cv2.GC_FGD  # the face itself is surely the character
+        seeds[y:by1, bx0:bx1] = 1
+    if not seeds.any():
+        return None, "none"
+    mask[: max(1, sh // 20), :][seeds[: max(1, sh // 20), :] == 0] = cv2.GC_BGD
+    if not (mask == cv2.GC_PR_FGD).any() and not (mask == cv2.GC_FGD).any():
+        return None, "none"
+    try:
+        bgd, fgd = np.zeros((1, 65), np.float64), np.zeros((1, 65), np.float64)
+        cv2.grabCut(small, mask, None, bgd, fgd, 4, cv2.GC_INIT_WITH_MASK)
+    except cv2.error as e:
+        log(f"  ! character cut-out skipped ({str(e)[:80]})")
+        return None, "none"
+    fg = ((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD)).astype(np.uint8)
+    fg = cv2.morphologyEx(fg, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    fg = cv2.morphologyEx(fg, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(fg)
+    keep = np.zeros_like(fg)
+    for k in range(1, n):
+        if (seeds[lab == k]).mean() > 0.5 and stats[k, cv2.CC_STAT_AREA] > 0.012 * sw * sh:
+            keep[lab == k] = 1
+    area = keep.mean()
+    if area < 0.03:
+        return None, "none"
+    if area > 0.6:
+        return None, "closeup"
+    # fill holes inside the character (a dark eye socket must not show the background moving through)
+    cnts, _ = cv2.findContours(keep, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    keep = cv2.drawContours(np.zeros_like(keep), cnts, -1, 1, -1)
+    alpha = cv2.resize(keep.astype(np.float32), (Wc, Hc), interpolation=cv2.INTER_LINEAR)
+    alpha = cv2.GaussianBlur(alpha, (0, 0), max(1.2, Wc / 700))
+    return np.clip(alpha, 0, 1).astype(np.float32), "layer"
+
+
+def background_plate(canvas: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+    """The picture with the character painted out, so the background behind them never shows a hole
+    when the character layer moves a little more than the background."""
+    Hc, Wc = alpha.shape
+    f = 0.35
+    small = cv2.resize(canvas, (int(Wc * f), int(Hc * f)), interpolation=cv2.INTER_AREA)
+    m = cv2.resize((alpha > 0.2).astype(np.uint8), (small.shape[1], small.shape[0]), interpolation=cv2.INTER_NEAREST)
+    m = cv2.dilate(m, np.ones((7, 7), np.uint8))
+    filled = cv2.inpaint(small, m * 255, 6, cv2.INPAINT_TELEA)
+    filled = cv2.GaussianBlur(filled, (0, 0), 1.5)
+    up = cv2.resize(filled, (Wc, Hc), interpolation=cv2.INTER_CUBIC)
+    a = cv2.GaussianBlur(cv2.dilate(alpha, np.ones((9, 9), np.uint8)), (0, 0), 4)[..., None]
+    return (canvas * (1 - a) + up * a).astype(np.uint8)
 
 
 def blink_amount(tsec: float, seed: int) -> float:
@@ -347,10 +579,23 @@ def render_scene(img_path: Path, out: Path, seconds: float, motion: str, fx: lis
     local = cv2.GaussianBlur(depth, (0, 0), max(20, Wc * 0.04))
     depth = depth * (1.0 - protection * 0.95) + local * protection * 0.95
     alive = bool(mc.get("alive", True))
-    faces = find_faces(canvas) if alive else []
+    layered = bool(mc.get("layered", True)) and bool(mc.get("parallax", True))
+    faces = find_faces(canvas) if (alive or layered) else []
     eyes = find_eyes(canvas, faces) if alive and mc.get("blink", True) else []
     near, eye_mask = alive_maps(canvas, depth, faces, eyes) if alive else (None, None)
     crowd = len(faces) >= 3  # a crowd or an army: a gentle marching bob instead of one person breathing
+    # v5.2: pick the character first and move it as one piece (no stretched faces)
+    alpha, layer_kind, bg_plate = None, "off", None
+    if layered:
+        try:
+            alpha, layer_kind = subject_layer(canvas, depth, faces, mc.get("_intel"), log)
+            if alpha is not None:
+                bg_plate = background_plate(canvas, alpha)
+                near = cv2.GaussianBlur(alpha, (0, 0), max(4, Wc * 0.006)) if alive else None
+                crowd = False
+        except Exception as e:  # the cut-out is a bonus; the old camera still works
+            log(f"  ! character layer skipped ({str(e)[:100]})")
+            alpha, layer_kind, bg_plate = None, "none", None
     eye_top = {}
     if eyes:  # where each eye samples its lid from when it shuts
         lid = np.zeros_like(eye_mask)
@@ -358,16 +603,26 @@ def render_scene(img_path: Path, out: Path, seconds: float, motion: str, fx: lis
             cv2.ellipse(lid, (int(cx_), int(cy_)), (int(ew / 2), int(eh / 2)), 0, 0, 360, float(eh * 0.9), -1)
         eye_top["lift"] = cv2.GaussianBlur(lid, (0, 0), max(1.5, eyes[0][2] * 0.08))
     fx = [f for f in (fx or []) if f in FX_NAMES]
-    fm = fire_mask(canvas) if "fire" in fx else None
+    intel_m = mc.get("_intel")
+    fm = fire_mask(canvas, _intel_boxes(intel_m, "fire", "light"), faces) if "fire" in fx else None
     if fm is not None and fm.mean() < 0.001:
         fm = None  # tagged fire but none visible: keep embers/flicker only
-    wm = water_mask(canvas, depth) if "water" in fx else None
+    wm = water_mask(canvas, depth, _intel_boxes(intel_m, "water"), faces) if "water" in fx else None
+    if wm is not None and wm.mean() < 0.002:
+        wm = None
     glow_c = cv2.GaussianBlur(fm, (0, 0), 25) if fm is not None else None
 
     n = max(2, int(round(seconds * fps)))
     ys, xs = np.mgrid[0:H, 0:W].astype(np.float32)
     cx, cy = Wc / 2, Hc / 2
     par = min(1.2, max(0.0, float(mc.get("parallax_strength", 0.8))))
+    move_scale = float(mc.get("move_scale", 0.85))
+    if layer_kind == "closeup":
+        par = 0.0  # the face fills the picture: move the whole frame as one, nothing can stretch
+    elif layer_kind in ("crowd", "none") and layered:
+        par *= float(mc.get("fallback_parallax", 0.6))  # no clear character: gentler per-pixel depth
+    if layer_kind != "off":
+        log(f"  3D: {layer_kind}")
     phase = 0.045 * ys + 2.0 * np.sin(0.021 * xs)
     gs = float(mc.get("grain", 5.0))
     grain = []
@@ -402,7 +657,7 @@ def render_scene(img_path: Path, out: Path, seconds: float, motion: str, fx: lis
         for f in range(n):
             t = f / (n - 1)
             tsec = f * dt
-            z, ox, oy = _camera(motion, t, opening)
+            z, ox, oy = _camera(motion, t, opening, move_scale)
             mx_margin = (Wc - W / z) / 2
             my_margin = (Hc - H / z) / 2
             offx, offy = ox * mx_margin * 0.8, oy * my_margin * 0.8
@@ -412,9 +667,20 @@ def render_scene(img_path: Path, out: Path, seconds: float, motion: str, fx: lis
             d = cv2.remap(depth, bx, by, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT) - 0.5
             # near pixels (d>0) move more with the camera and grow faster on push-ins
             k = 0.5 * par
-            zz = z ** (1 + 0.8 * par * d) if z != 1 else 1.0
-            mx = cx + offx * (1 + k * d) + (xs - W / 2) / zz
-            my = cy + offy * (1 + k * d) + (ys - H / 2) / zz
+            if alpha is not None:
+                # v5.2: two rigid layers. The character (near) and the background (far) each move as one
+                # piece; only their speeds differ, so the 3D depth stays and nothing stretches.
+                zf = z ** (1 + 0.8 * par * 0.3) if z != 1 else 1.0
+                zb = z ** (1 - 0.8 * par * 0.2) if z != 1 else 1.0
+                mx = cx + offx * (1 + k * 0.3) + (xs - W / 2) / zf
+                my = cy + offy * (1 + k * 0.3) + (ys - H / 2) / zf
+                mxb = cx + offx * (1 - k * 0.2) + (xs - W / 2) / zb
+                myb = cy + offy * (1 - k * 0.2) + (ys - H / 2) / zb
+                bx, by = mx, my
+            else:
+                zz = z ** (1 + 0.8 * par * d) if z != 1 else 1.0
+                mx = cx + offx * (1 + k * d) + (xs - W / 2) / zz
+                my = cy + offy * (1 + k * d) + (ys - H / 2) / zz
             if near is not None:  # v5.0: breathing and a slow sway on the people in front
                 nv = cv2.remap(near, bx, by, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
                 if crowd:
@@ -436,10 +702,21 @@ def render_scene(img_path: Path, out: Path, seconds: float, motion: str, fx: lis
                 haze = np.sin(phase + tsec * 9.0) * 2.2 * fo
                 mx = mx + haze * 0.6
                 my = my + haze
+                if alpha is not None:
+                    fob = cv2.remap(fm, mxb, myb, cv2.INTER_LINEAR)
+                    hb = np.sin(phase + tsec * 9.0) * 2.2 * fob
+                    mxb, myb = mxb + hb * 0.6, myb + hb
             if wm is not None:
                 wo = cv2.remap(wm, bx, by, cv2.INTER_LINEAR)
                 mx = mx + np.sin(0.09 * ys + tsec * 5.0) * 2.0 * wo
+                if alpha is not None:
+                    wob = cv2.remap(wm, mxb, myb, cv2.INTER_LINEAR)
+                    mxb = mxb + np.sin(0.09 * ys + tsec * 5.0) * 2.0 * wob
             frame = cv2.remap(canvas, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+            if alpha is not None:
+                back = cv2.remap(bg_plate, mxb, myb, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+                a = cv2.remap(alpha, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+                frame = cv2.blendLinear(frame, back, a, 1.0 - a)
             if need_float:
                 frame = frame.astype(np.float32)
 

@@ -7,6 +7,11 @@ v4.0: everything is set up from the dashboard (tab "YouTube channel"):
 
 Settings live in data/youtube_settings.json (written by the dashboard) on top of [youtube] in config.toml.
 
+v5.2: the connection survives a new zip. Every time the sign-in, the settings or client_secret.json are saved,
+a copy is kept in your own Windows user folder (%LOCALAPPDATA%\\LocalShortsStudio\\youtube), outside the app
+folder and outside git. A fresh download finds that copy and stays connected; Disconnect removes both. The
+same works for the kids and the stories channels (each keeps its own sign-in).
+
 What the upload does (uploads have their own bucket of 100 a day; the extras cost about 100-150 of the
 10,000 daily units):
   - videos.insert with title, description, tags, category, Hindi as default + audio language, an English
@@ -53,11 +58,80 @@ class NotConnected(RuntimeError):
     pass
 
 
+# ---------------------------------------------------------------- v5.2: kept across new zips
+def _kept(path: Path) -> Path | None:
+    """Where the kept copy of an app file lives (user folder, never in git), or None if it is not ours."""
+    try:
+        rel = Path(path).resolve().relative_to(ROOT.resolve())
+    except (ValueError, OSError):
+        return None
+    from . import user_data
+    return user_data.folder("youtube") / "__".join(rel.parts)
+
+
+def _keep(path: Path) -> None:
+    """Copy a just-saved file to the kept place. Never raises: keeping is a bonus, not a step."""
+    try:
+        kept = _kept(path)
+        if kept and Path(path).is_file():
+            import shutil
+            shutil.copy2(path, kept)
+    except OSError:
+        pass
+
+
+def _restore(path: Path) -> bool:
+    """A fresh download has no sign-in file yet: bring back the kept copy. Never overwrites a file."""
+    try:
+        path = Path(path)
+        kept = _kept(path)
+        if kept and kept.is_file() and not path.exists():
+            import shutil
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(kept, path)
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def _sync(path: Path) -> None:
+    """Bring the kept copy back if this download lacks the file; keep a copy if only the app folder has it."""
+    if not _restore(path):
+        kept = _kept(path)
+        if kept and not kept.exists():
+            _keep(path)
+
+
+def _forget(path: Path) -> None:
+    try:
+        kept = _kept(path)
+        if kept:
+            kept.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def restore_all() -> list[str]:
+    """Bring back every kept YouTube file that this download does not have yet (history, kids, stories)."""
+    from . import user_data
+    out = []
+    try:
+        for kept in sorted(user_data.folder("youtube").glob("*.json")):
+            target = ROOT.joinpath(*kept.name.split("__"))
+            if _restore(target):
+                out.append(kept.name.replace("__", "/"))
+    except OSError:
+        pass
+    return out
+
+
 # ---------------------------------------------------------------- settings
 def settings(cfg: dict | None = None) -> dict:
     """[youtube] from config.toml, then the dashboard's choices on top."""
     out = dict(DEFAULTS)
     out.update((cfg or {}).get("youtube", {}) or {})
+    _restore(SETTINGS)
     if SETTINGS.exists():
         try:
             out.update(json.loads(SETTINGS.read_text(encoding="utf-8")))
@@ -68,6 +142,7 @@ def settings(cfg: dict | None = None) -> dict:
 
 def save_settings(values: dict) -> dict:
     current = {}
+    _restore(SETTINGS)
     if SETTINGS.exists():
         try:
             current = json.loads(SETTINGS.read_text(encoding="utf-8"))
@@ -76,6 +151,7 @@ def save_settings(values: dict) -> dict:
     current.update({k: v for k, v in values.items() if k in DEFAULTS})
     SETTINGS.parent.mkdir(parents=True, exist_ok=True)
     SETTINGS.write_text(json.dumps(current, ensure_ascii=False, indent=1), encoding="utf-8")
+    _keep(SETTINGS)
     return current
 
 
@@ -91,12 +167,14 @@ def save_client_secret(raw: bytes) -> Path:
     if not data["installed"].get("client_id") or not data["installed"].get("client_secret"):
         raise ValueError("The file has no client_id/client_secret. Download it again from Google Cloud.")
     CLIENT.write_bytes(raw)
+    _keep(CLIENT)
     return CLIENT
 
 
 # ---------------------------------------------------------------- credentials
 def _load_creds():
     from google.oauth2.credentials import Credentials
+    _sync(TOKEN)
     if not TOKEN.exists():
         return None
     try:
@@ -121,6 +199,7 @@ def _credentials(interactive=False):
             creds.refresh(Request())
         except RefreshError as exc:
             TOKEN.unlink(missing_ok=True)
+            _forget(TOKEN)
             raise NotConnected(
                 "The YouTube connection expired. Google ends connections every 7 days while your Google Cloud "
                 "app is in 'Testing'. Open the 'YouTube channel' tab and click Connect again (or publish the "
@@ -129,6 +208,7 @@ def _credentials(interactive=False):
         if not interactive:
             raise NotConnected("YouTube is not connected. Open the 'YouTube channel' tab and click Connect.")
         from google_auth_oauthlib.flow import InstalledAppFlow
+        _restore(CLIENT)
         if not CLIENT.exists():
             raise NotConnected("client_secret.json is missing. Add it in the 'YouTube channel' tab first.")
         flow = InstalledAppFlow.from_client_secrets_file(str(CLIENT), SCOPES)
@@ -137,6 +217,7 @@ def _credentials(interactive=False):
                                       success_message="Connected. You can close this tab and go back to the studio.")
     TOKEN.parent.mkdir(parents=True, exist_ok=True)
     TOKEN.write_text(creds.to_json(), encoding="utf-8")
+    _keep(TOKEN)  # v5.2: so the next download is still connected
     return creds
 
 
@@ -150,7 +231,8 @@ def authorise():
     creds = _credentials(interactive=True)
     save_settings({"enabled": True})
     info = channel_info(creds)
-    print("YouTube connected. Token saved to data/youtube_token.json (keep it private).")
+    print("YouTube connected. Token saved to data/youtube_token.json, with a private copy in your user folder "
+          "so new versions stay connected (keep both private).")
     if info:
         print(f"Channel: {info['title']} ({info['id']})")
     return info
@@ -160,6 +242,7 @@ def disconnect():
     """Forgets the connection on this PC and asks Google to revoke it."""
     creds = _load_creds()
     TOKEN.unlink(missing_ok=True)
+    _forget(TOKEN)  # v5.2: a disconnect is remembered too, the kept sign-in must not come back
     save_settings({"enabled": False})
     if creds and (creds.refresh_token or creds.token):
         try:
@@ -172,6 +255,9 @@ def disconnect():
 
 def status() -> dict:
     """What the dashboard shows. Never raises and never opens a browser."""
+    _sync(CLIENT)
+    _sync(TOKEN)
+    _sync(SETTINGS)
     out = {"client_secret": CLIENT.exists(), "connected": False, "channel": None, "problem": "",
            "can_manage": False, "libraries": True}
     try:

@@ -177,8 +177,9 @@ def faster_cfg(cfg: dict) -> dict:
     """A copy of the settings with a livelier edit: faster shot pace, more assets and push-ins."""
     c = copy.deepcopy(cfg)
     sh = c.setdefault("shots", {})
-    sh["pace"] = "live"
-    sh["min_shot"] = max(0.9, float(sh.get("min_shot", 1.1)) - 0.2)
+    if str(sh.get("pace", "calm")).lower() != "calm":  # v5.2: a calm edit stays calm; it gets more graphics instead
+        sh["pace"] = "live"
+        sh["min_shot"] = max(0.9, float(sh.get("min_shot", 1.1)) - 0.2)
     ef = c.setdefault("effects", {})
     ef["enabled"] = True
     ef["max_assets"] = int(ef.get("max_assets", 5)) + 2

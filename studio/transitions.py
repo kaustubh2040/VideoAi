@@ -40,6 +40,9 @@ STYLES: dict[str, dict] = {
 }
 FANCY = [k for k in STYLES if k not in ("cut",)]
 MIN_SEC, MAX_SEC = 0.15, 0.60
+# v5.2 calm pace: quick slides and whips made the pictures look like they were always moving. A calm edit keeps
+# cuts, dissolves, the slow smooth slide, flashes and dips for real events, and no fast slides.
+FAST_SLIDES = {"whip_left", "whip_right", "push_up", "push_left", "zoom_through"}
 
 TIME_JUMP = re.compile(r"(साल(?:ों)? बाद|सालों|बरसों|वर्षों बाद|सदियों|अगले दिन|अगली सुबह|अगली रात|कुछ दिन|कई दिन|"
                        r"महीनों|हफ़्तों|हफ्तों|years later|next morning|next day|decades|centuries)", re.I)
@@ -53,6 +56,10 @@ def plan_boundaries(scenes: list[dict], template: dict, *, plan_scenes: list[dic
     weights = {k: float(v) for k, v in (template.get("transitions") or {}).items() if k in STYLES}
     if not weights:
         weights = {"cut": 1.0}
+    if template.get("calm"):
+        weights = {k: v for k, v in weights.items() if k not in FAST_SLIDES}
+        weights.setdefault("dissolve", 1.0)
+        weights.setdefault("cut", 1.0)
     narr = [str((plan_scenes or [{}] * len(scenes))[i].get("narration", "")) if plan_scenes and i < len(plan_scenes)
             else str(scenes[i].get("narration", "")) for i in range(len(scenes))]
     out, history = [], []
@@ -69,7 +76,8 @@ def plan_boundaries(scenes: list[dict], template: dict, *, plan_scenes: list[dic
             reason = "lead into the ending question"
         elif i == 0:
             # the first change after the hook must feel energetic
-            energetic = [k for k in ("whip_left", "whip_right", "zoom_through", "push_left", "push_up") if k in weights]
+            energetic = [k for k in ("whip_left", "whip_right", "zoom_through", "push_left", "push_up",
+                                     "smooth_left") if k in weights]
             style = rng.choice(energetic) if energetic else "cut"
             reason = "keep the hook moving"
         elif MOVE_WORDS.search(nxt) and any(k in weights for k in ("push_left", "whip_left", "smooth_left")):

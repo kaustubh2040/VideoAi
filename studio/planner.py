@@ -5,7 +5,7 @@ import json
 import random
 import re
 
-from . import llm, viral, youtube_ready
+from . import llm, simple_story, viral, youtube_ready
 from .config import DATA, ROOT
 
 HISTORY = DATA / "history.json"
@@ -94,6 +94,9 @@ def pick_topic(cfg, log=print) -> dict:
     recent_formats = [h.get("format") for h in hist[-len(formats) + 1:]] if len(formats) > 1 else []
     # v4.4: two config names can share one story structure; never repeat the STRUCTURE of the last 2 videos
     recent_shapes = {viral.canonical(f) for f in [h.get("format") for h in hist[-2:]] if f}
+    if simple_story.enabled(cfg):  # v5.2: History tells one story in time order, never a myth-vs-fact debate
+        formats = simple_story.story_formats(formats, viral.canonical)
+        recent_shapes = set()
     fresh = [f for f in formats if f not in recent_formats and viral.canonical(f) not in recent_shapes]
     fmt = random.choice(fresh or [f for f in formats if f not in recent_formats] or formats)
 
@@ -133,7 +136,7 @@ Story format to use: {fmt}
 {trend_block}
 Already covered (do NOT repeat or closely paraphrase): {json.dumps(avoid, ensure_ascii=False)}
 Give {8 if attempt == 1 else 12} fresh, specific topic ideas (a person, event, place, object or decision, never generic),
-each verifiable from reputable sources. For "a day in the life" pick only people whose day is described by a
+each verifiable from reputable sources. {"Each idea is a real event with a clear story (a person, what they wanted, what went wrong, how it ended), never a debate about whether something happened. " if simple_story.enabled(cfg) else ""}For "a day in the life" pick only people whose day is described by a
 first-hand account (a traveller, courtier or chronicle). {"Pick less famous people, places and events than before. " if attempt > 1 else ""}Put the strongest idea first (most curiosity for an Indian viewer).
 Return JSON: {{"ideas": [{{"topic": "...", "angle": "...", "trend": "trending search it ties to, or empty"}}]}}"""
         try:
@@ -272,6 +275,11 @@ CINEMATIC FLOW (v4.9, this overrides any rule above that conflicts with it):
 """
 PLAN_SYS += SCRIPT_FLOW
 
+
+def _plan_sys(cfg) -> str:
+    """v5.2: the writer's rules, plus the simple-story rules unless [script] simple_story = false."""
+    return PLAN_SYS + (simple_story.RULES if simple_story.enabled(cfg) else "")
+
 PLAN_SCHEMA = """{
  "title": "curiosity title under 60 characters, no ALL CAPS, no false promises",
  "title_options": ["3 different honest titles under 60 characters; the first is the same as title"],
@@ -305,7 +313,7 @@ PLAN_SCHEMA = """{
     "sfx": "2-3 English words for one sound effect that fits this beat, e.g. 'sword unsheathe', or empty",
     "fx": ["living-motion effects actually visible in this image, from: fire, embers, smoke, fog, rain, dust, flicker, water, sparks; [] if none"],
     "info_card": "short on-screen fact label when the scene introduces a date, place, person or number, e.g. '1193 ई. • नालंदा, बिहार'; else empty",
-    "explain": {"type": "date|stat|place|callout|quote|source|legend|keyword|question|versus or empty",
+    "explain": {"type": "date|stat|place|callout|quote|source|legend|keyword|question|versus|intro|chapter or empty",
                 "text": "2-6 words copied EXACTLY from this scene's narration to animate on screen (versus: 'left | right')",
                 "sub": "optional label copied from the narration, or ''",
                 "anchor": "the narration word when the graphic appears",
@@ -391,7 +399,7 @@ Research notes (use only these facts if present; otherwise only well-established
 
 Return JSON exactly in this shape:
 {PLAN_SCHEMA}"""
-    data, _, label = llm.generate(cfg, PLAN_SYS, user, log=log)
+    data, _, label = llm.generate(cfg, _plan_sys(cfg), user, log=log)
     data = normalize_plan(data, int(cfg["images"].get("scenes", 8)))
     data["_provider"] = label
     return data
@@ -403,7 +411,7 @@ def critique(cfg, data: dict, log=print, notes: str = "", recent_titles=()) -> d
 {notes[:4000] or '(none)'}
 
 Recent titles on this channel: {recent}
-
+{"Clarity (v5.2): a script that argues whether the story is true, names historians, books or records in the voice, or uses court words is hard to follow by ear: rate clarity 6 or lower and say which lines." if simple_story.enabled(cfg) else ""}
 Plan to review:
 {json.dumps({k: v for k, v in data.items() if not k.startswith('_')}, ensure_ascii=False)[:9000]}
 
@@ -430,7 +438,7 @@ def revise(cfg, data: dict, review: dict, log=print) -> dict:
 scene count. Make the hook sharper and fix every problem.
 Editor notes: {json.dumps(review, ensure_ascii=False)}
 Plan: {json.dumps({k: v for k, v in data.items() if not k.startswith('_')}, ensure_ascii=False)}"""
-    new, _, label = llm.generate(cfg, PLAN_SYS, user, log=log)
+    new, _, label = llm.generate(cfg, _plan_sys(cfg), user, log=log)
     new = normalize_plan(new, int(cfg["images"].get("scenes", 8)))
     if len(new.get("scenes", [])) < 3:  # a broken revision must never replace a working plan
         return data
@@ -745,7 +753,7 @@ flow:
 - a separate sentence about a source ('... के पत्र से पता चलता है'): turn it into part of the story
   ('... ने लिखा कि ...') or drop that sentence if the line has another sentence;
 - hard words: use simple everyday {lang}.
-Keep exactly {len(lines)} lines in the same order, each still about its picture. Keep every name, date and number
+{simple_story.SMOOTH_RULES if simple_story.enabled(cfg) else ''}Keep exactly {len(lines)} lines in the same order, each still about its picture. Keep every name, date and number
 exactly as written. Add NO new facts, names, dates or numbers. Keep about the same length. Keep line 1's hook.
 Lines: {json.dumps(lines, ensure_ascii=False)}
 Pictures: {json.dumps(shots, ensure_ascii=False)}
@@ -859,8 +867,7 @@ On-screen cards, one per scene ("" = no card):
    'story' or 'unknown' (search the web if you can).
 2. Rewrite the lines so that:
    - documented details stay exactly as written;
-   - story details are kept only if the line itself says they are a tale, in simple words ('कहा जाता है कि',
-     'किस्सों के मुताबिक'), at most twice in the whole video; otherwise remove them;
+   - {simple_story.DETAIL_RULE if simple_story.enabled(cfg) else "story details are kept only if the line itself says they are a tale, in simple words ('कहा जाता है कि', 'किस्सों के मुताबिक'), at most twice in the whole video; otherwise remove them"};
    - unknown details are removed and replaced with a general phrase ('उस रात', 'कुछ औज़ार', 'एक इशारा').
    Keep exactly {len(lines)} lines in the same order, keep the story flowing, keep about the same length, keep
    every name, and add NO new fact, name, date or number.
@@ -968,6 +975,8 @@ def build_plan(cfg, topic: dict, log=print) -> dict:
         ads = review.get("ad_safety", "full")
         log(f"  plan score {score}/10, accuracy risk {review.get('accuracy_risk')}, ads {ads}, "
             f"structure issues {problems or 'none'}")
+        if simple_story.enabled(cfg):  # v5.2: debate framing, historians in the voice, hard words, long lines
+            problems += simple_story.problems(data)
         hard = [p for p in problems if not youtube_ready.is_soft(p)]
         try:
             clarity = float(review.get("clarity", 10) or 10)
@@ -1032,6 +1041,9 @@ def build_plan(cfg, topic: dict, log=print) -> dict:
             data.setdefault("_detail_lock", {})["dates_left"] = date_problems(data, notes.get("notes", ""))
     if cfg.get("script", {}).get("smooth", True):
         data = smooth(cfg, data, log)  # v4.9: fact fixes and cuts can leave a line that no longer follows
+    from . import famous_faces
+    if famous_faces.enabled(cfg):
+        data = famous_faces.apply(data, log)  # v5.2: famous people look like their known portraits
     data["_review"] = review
     data["_variety"] = youtube_ready.variety_problems(data, patterns)
     data["_research"] = notes

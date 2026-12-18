@@ -388,22 +388,38 @@ def region_mask(bgr, effect: str, box: list[float], faces: list[list[float]]) ->
             mask[y0:y1, x0:x1] = 1
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     s, v = hsv[..., 1], hsv[..., 2]
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    texture = cv2.GaussianBlur(np.abs(cv2.Laplacian(gray, cv2.CV_32F)), (0, 0), 3)
+    local = v.astype(np.int16) - cv2.GaussianBlur(v, (0, 0), 15).astype(np.int16)
+    yy = np.arange(H)[:, None]
+    soft = texture < np.percentile(texture, 55)
     gate = {
-        "fire": _warm_light(bgr),
-        "light": _warm_light(bgr),
-        "clouds": (s < 90) & (v > 140),
-        "smoke": (s < 80) & (v > 70),
-        "water": np.ones_like(s, bool),
+        # v5.2: a flame glows above what is around it; a lamp is a small bright spot with a halo
+        "fire": _warm_light(bgr) & (local > 6),
+        "light": _warm_light(bgr) & (v >= 205) & (local > 18),
+        # clouds and smoke are soft (little fine detail), clouds sit in the upper picture
+        "clouds": (s < 90) & (v > 140) & soft & (yy < H * 0.7),
+        "smoke": (s < 80) & (v > 70) & (v < 245) & soft,
+        "water": soft | ((hsv[..., 0] >= 78) & (hsv[..., 0] <= 132)),
         "foliage": (hsv[..., 0] >= 30) & (hsv[..., 0] <= 95) & (s > 45),
         "flag": np.ones_like(s, bool),
     }[effect]
-    if effect in ("fire", "light"):
-        gate = cv2.dilate(gate.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+    if effect == "fire":
+        gate = cv2.dilate(gate.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+    elif effect == "light":
+        gate = cv2.dilate(gate.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))) > 0
     mask = (mask > 0) & gate
-    for fx0, fy0, fx1, fy1 in faces:  # never warp a face
+    for fx0, fy0, fx1, fy1 in faces:  # never warp a face (or, for big areas, the body under it)
         pw, ph = (fx1 - fx0) * .35, (fy1 - fy0) * .45
-        mask[max(0, int((fy0 - ph) * H)):int((fy1 + ph) * H), max(0, int((fx0 - pw) * W)):int((fx1 + pw) * W)] = False
+        below = (fy1 - fy0) * (3.5 if effect in ("water", "smoke", "clouds") else .45)
+        mask[max(0, int((fy0 - ph) * H)):int((fy1 + below) * H), max(0, int((fx0 - pw) * W)):int((fx1 + pw) * W)] = False
     mask = cv2.morphologyEx(mask.astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    # keep the real thing, not crumbs: components that hold most of the area inside the AI box
+    n, labels, stats, _ = cv2.connectedComponentsWithStats((mask > 0).astype(np.uint8), 8)
+    if n > 2:
+        min_area = max(20, 0.04 * max(stats[1:, cv2.CC_STAT_AREA]))
+        keep = np.isin(labels, [i for i in range(1, n) if stats[i, cv2.CC_STAT_AREA] >= min_area])
+        mask = (keep * 255).astype(np.uint8)
     cov = np.count_nonzero(mask) / mask.size
     if cov < 0.002 or cov > 0.45:
         return None

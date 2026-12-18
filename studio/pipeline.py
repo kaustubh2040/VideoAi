@@ -175,7 +175,18 @@ def generate_visuals(cfg, folder: Path, plan: dict, scenes_p: list[dict], *, for
     """Shared, resumable image creation for scheduled and staged workflows."""
     char_ref = None
     ref_out = folder / "images" / "character_ref.png"
-    if plan.get("character_sheet") and cfg["images"].get("use_character_reference", True) and any(
+    from . import era_look, famous_faces
+    face_refs: dict = {}  # v5.2: famous people get their known face as a reference picture
+    if famous_faces.enabled(cfg):
+        famous_faces.apply(plan, log)
+        named = {p.get("famous") for sc in scenes_p for p in era_look.people_in(plan, sc)}
+        if plan.get("main_famous") and any(sc.get("has_main_character") for sc in scenes_p):
+            named.add(plan["main_famous"])
+        for key in sorted(k for k in named if k):
+            face_refs[key] = famous_faces.portrait(cfg, key, log, mock=_is_mock(cfg))
+        if face_refs.get(plan.get("main_famous")):
+            char_ref = face_refs[plan["main_famous"]]
+    if char_ref is None and plan.get("character_sheet") and cfg["images"].get("use_character_reference", True) and any(
             sc.get("has_main_character") for sc in scenes_p):
         if not ref_out.exists():
             try:
@@ -186,9 +197,9 @@ def generate_visuals(cfg, folder: Path, plan: dict, scenes_p: list[dict], *, for
                 log(f"  ! character reference skipped: {str(e)[:120]}")
         char_ref = ref_out if ref_out.exists() else None
     seen, lock = [], threading.Lock()
-    if char_ref is not None:
-        from PIL import Image as _Im
-        seen.append(images.average_hash(_Im.open(char_ref)))  # scenes must not copy the portrait
+    from PIL import Image as _Im
+    for r in {char_ref, *face_refs.values()} - {None}:
+        seen.append(images.average_hash(_Im.open(r)))  # scenes must not copy the portrait
 
     arch_used: set = set()
 
@@ -213,16 +224,24 @@ def generate_visuals(cfg, folder: Path, plan: dict, scenes_p: list[dict], *, for
                 log(f"  scene {i}: real photo '{item['title'][:60]}' ({item['license']})")
                 return {"scene": i, "kind": "image", "provider": "wikimedia", "issues": [], "archival": info}
         prompt = _style_prompt(cfg, plan, s)
-        if s.get("has_main_character") and char_ref is not None:
+        refs = [char_ref] if s.get("has_main_character") and char_ref is not None else []
+        for p in era_look.people_in(plan, s):
+            r = face_refs.get(p.get("famous"))
+            if r and r not in refs:
+                refs.append(r)
+        if len(refs) == 1:
             prompt = ("Same person as in the reference image, but a completely new scene, pose, action, camera "
                       "angle and background (do not copy the reference composition). " + prompt)
+        elif refs:
+            prompt = ("The people have the same faces as in the reference portraits, but a completely new scene, "
+                      "pose, action, camera angle and background (do not copy the portraits). " + prompt)
         if out.exists():
             # A cached render is NOT proof it passed visual screening.
             issues = images.image_issues(out, [], int(cfg["images"].get("duplicate_threshold", 8)))
             if not issues:
                 issues = images.vision_issues(cfg, out, prompt, s.get("narration", ""))
             return {"scene": i, "kind": "image", "prompt": prompt, "provider": "cached", "issues": issues}
-        ref = char_ref if s.get("has_main_character") else None
+        ref = refs if len(refs) > 1 else (refs[0] if refs else None)
         with lock:
             hashes = list(seen)
         meta = images.generate(cfg, prompt, out, ref=ref, seen_hashes=hashes, log=log,
@@ -678,7 +697,7 @@ def _finish(cfg, folder, plan, topic, scenes, scene_meta, credits, audio, t_star
     try:  # v5.0: the question header and the stacking fact bar
         from . import top_bar
         tb = top_bar.build(plan, scenes, rc, cfg, hook_end=3.0 if hook else 0.0,
-                           synth=audio_mod.synth_library(),
+                           synth=audio_mod.history_kit(cfg),
                            sfx_db=float((template or {}).get("sfx_db", -16)) + 16)
         if tb["events"]:
             fx["ass"] = list(fx.get("ass") or []) + tb["events"]
@@ -698,7 +717,7 @@ def _finish(cfg, folder, plan, topic, scenes, scene_meta, credits, audio, t_star
                                                          else ac, log)
         if own_kit:
             cues += transitions.sfx_cues(styles, fades, [float(a["duration"]) for a in audio],
-                                         audio_mod.synth_library(), template)
+                                         audio_mod.history_kit(cfg), template)
         cues += fx.get("cues", [])
         fx_bed = audio_mod.build_fx_bed(folder / "fx_bed.wav", total, cues)
     log(f"• Rendering ({'living 2.5D motion + effects' if mc.get('engine', 'living') == 'living' else 'Ken Burns'})")
@@ -772,6 +791,8 @@ def _edit_and_effects(cfg, folder, plan, topic, scenes, rc, beat_plan, aid_plan,
             template = edit_templates.get_or_create(folder, plan, topic=topic, output_dir=OUTPUT,
                                                     forced=str(ec.get("force_template") or ""))
             log(f"  edit style: {template.get('label', template['name'])}")
+            if str(cfg.get("shots", {}).get("pace", "calm")).lower() == "calm":
+                template = {**template, "calm": True}  # v5.2: no fast slides between pictures
         except Exception as exc:
             log(f"  ! edit style skipped: {str(exc)[:160]}")
             template = None
@@ -793,7 +814,7 @@ def _edit_and_effects(cfg, folder, plan, topic, scenes, rc, beat_plan, aid_plan,
             hook_end = min(float(rc.get("hook_seconds", 3.0)), total) if hook else 0.0
             avoid = {int(a["scene"]) for a in (aid_plan or {}).get("aids", []) if a.get("enabled")} \
                 if (aid_plan or {}).get("enabled") and (aid_plan or {}).get("verified") else set()
-            fx = effects_mod.build(folder, plan, scenes, template, rc, audio_mod.synth_library(), cfg=cfg,
+            fx = effects_mod.build(folder, plan, scenes, template, rc, audio_mod.history_kit(cfg), cfg=cfg,
                                    beat_plan=beat_plan, hook_end=hook_end, avoid_scenes=avoid, log=log)
             if template and fx is not None:
                 fx["grade"] = edit_templates.grade_filter(template)

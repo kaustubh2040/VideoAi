@@ -243,6 +243,41 @@ def restore_stories():
                 break
 
 
+YOUTUBE_FILES = ('client_secret.json', 'data/youtube_token.json', 'data/youtube_settings.json',
+                 'kids/data/youtube_token.json', 'kids/data/youtube_settings.json',
+                 'stories/data/youtube_token.json', 'stories/data/youtube_settings.json')
+
+
+def restore_youtube():
+    """v5.2: your YouTube connections (history, kids, stories) and client_secret.json come with you to a
+    newer download. A private copy lives in your user folder (%LOCALAPPDATA%\\LocalShortsStudio\\youtube), never
+    in the app folder or in git. Nothing here is ever overwritten; a Disconnect in the app removes the copy."""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from studio import user_data
+    kept = user_data.root() / 'youtube'
+    first = not kept.is_dir()  # the first v5.2 start may still find a sign-in in an older download
+    kept.mkdir(parents=True, exist_ok=True)
+    previous = sorted(legacy_projects(), key=lambda p: p.stat().st_mtime, reverse=True) if first else []
+    restored = 0
+    for name in YOUTUBE_FILES:
+        rel = Path(name)
+        here, copy = ROOT / rel, kept / '__'.join(rel.parts)
+        if here.is_file():
+            if not copy.is_file():
+                shutil.copy2(here, copy)
+            continue
+        source = copy if copy.is_file() else next((p / rel for p in previous if (p / rel).is_file()), None)
+        if source:
+            here.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, here)
+            if not copy.is_file():
+                shutil.copy2(here, copy)
+            restored += 1
+    if restored:
+        message(f'Kept your YouTube connection from before ({restored} file(s)).')
+
+
 def _ffmpeg_candidates():
     appdata = os.getenv('LOCALAPPDATA', '')
     found = []
@@ -347,7 +382,7 @@ def start_streamlit(py):
 
 def main():
     os.chdir(ROOT)
-    message('Local Shorts Studio v5.1 starting')
+    message('Local Shorts Studio v5.2 starting')
     if sys.version_info < (3, 11) or sys.version_info >= (3, 13):
         raise RuntimeError('Python 3.11 or 3.12 (64-bit) required. Detected: ' + sys.version)
     restore_settings()
@@ -360,6 +395,10 @@ def main():
         restore_stories()
     except Exception as exc:  # never stop the studio over a copy
         message('stories settings import skipped: ' + redact(str(exc)))
+    try:
+        restore_youtube()
+    except Exception as exc:  # never stop the studio over a copy
+        message('YouTube connection import skipped: ' + redact(str(exc)))
     ask_for_keys_once()
     try:  # v3.8: add new settings (trends, fact-check rounds, ...) without changing existing values
         subprocess.run([sys.executable, str(ROOT / 'configure.py'), '--add-missing'], cwd=ROOT, timeout=60)

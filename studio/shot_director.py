@@ -28,6 +28,21 @@ PARTS_AT = ((6.0, 4), (4.2, 3), (2.3, 2))
 # v5.0 "fast": the reference Shorts change what is on screen every 1-2 seconds, so no framing lasts much
 # more than about 2 seconds (graphics and labels add more changes on top).
 PARTS_FAST = ((8.4, 6), (6.8, 5), (5.2, 4), (3.6, 3), (2.0, 2))
+# v5.2 "calm" (the default): v5.0 changed the framing every 1-2 s and the picture never settled. Now a picture
+# holds for its sentence (about 3-4 s with 16 pictures a minute) with one slow camera move; only a long scene
+# gets a second framing (from 5.6 s) or a third (from 9 s). Graphics, maps and cards fill the calmer frames.
+PARTS_CALM = ((9.0, 3), (5.6, 2))
+CALM_MIN_SHOT = 2.6
+
+
+def pace(cfg: dict | None) -> str:
+    return str((cfg or {}).get("shots", {}).get("pace", "calm")).lower()
+
+
+def min_shot_for(cfg: dict | None) -> float:
+    sc = (cfg or {}).get("shots", {})
+    m = float(sc.get("min_shot", 1.1))
+    return max(m, CALM_MIN_SHOT) if pace(cfg) == "calm" else m
 
 
 def crop_for(box: list[float], *, min_size: float = 0.52, max_size: float = 0.84, pad: float = 1.45,
@@ -80,7 +95,8 @@ def shot_count(length: float, cfg: dict | None = None) -> int:
         split_at = float(sc.get("split_seconds", 3.0))
         three_at = float(sc.get("three_shot_seconds", 5.4))
         return 1 if length < split_at else (3 if length >= three_at else 2)
-    table = PARTS_AT if str(sc.get("pace", "fast")).lower() == "live" else PARTS_FAST
+    p = pace(cfg)
+    table = PARTS_AT if p == "live" else PARTS_CALM if p == "calm" else PARTS_FAST
     for at, n in table:
         if length >= at:
             return n
@@ -103,7 +119,7 @@ def plan_shots(length: float, words: list[dict], intel: dict | None, motion: str
     intel = intel or {}
     max_zoom = float(sc.get("max_zoom", 1.9))  # 1/0.52
     min_size = max(0.4, 1 / max_zoom)
-    min_shot = float(sc.get("min_shot", 1.1))
+    min_shot = min_shot_for(cfg)
     parts = shot_count(length, cfg)
     cuts = cut_points(words, length, parts, min_shot=min_shot)
     parts = len(cuts) + 1
@@ -257,16 +273,18 @@ def masked_punches(length: float, words: list[dict], intel: dict | None, cfg: di
     but its long hold is cut into a wide / closer / wide rhythm by cropping the RENDERED clip. Each shot's
     'punch' is a zoom factor and 'centre' where it looks; the renderer applies it to the finished frames."""
     sc = (cfg or {}).get("shots", {})
-    if str(sc.get("pace", "fast")).lower() != "fast":
+    p = pace(cfg)
+    if p not in ("fast", "calm"):
         return [{"start": 0.0, "dur": length, "crop": None, "motion": "masked", "label": "full"}]
-    parts = shot_count(length, cfg)
-    cuts = cut_points(words, length, parts, min_shot=float(sc.get("min_shot", 1.1)))
+    parts = shot_count(length, cfg)  # v5.2: calm = a long living scene gets at most one or two gentle reframes
+    min_s = float(sc.get("min_shot", 1.1))
+    cuts = cut_points(words, length, parts, min_shot=max(min_s, CALM_MIN_SHOT) if p == "calm" else min_s)
     if not cuts:
         return [{"start": 0.0, "dur": length, "crop": None, "motion": "masked", "label": "full"}]
     box = ((intel or {}).get("subject") or {}).get("box") or [0.3, 0.2, 0.7, 0.55]
     centre = [round((box[0] + box[2]) / 2, 4), round((box[1] + box[3]) / 2, 4)]
     edges = [0.0, *cuts, length]
-    zooms = (1.0, 1.18, 1.08, 1.24)
+    zooms = (1.0, 1.12, 1.05, 1.15) if p == "calm" else (1.0, 1.18, 1.08, 1.24)
     return [{"start": round(edges[k], 4), "dur": round(edges[k + 1] - edges[k], 4), "crop": None,
              "motion": "masked", "label": "full" if k == 0 else "punch", "punch": zooms[k % len(zooms)],
              "centre": centre} for k in range(len(edges) - 1)]

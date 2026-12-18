@@ -59,9 +59,9 @@ class ScriptClarity(unittest.TestCase):
 
 class AssetLibrary(unittest.TestCase):
     def test_twenty_generic_assets(self):
-        self.assertEqual(len(al.ASSETS), 20)
+        self.assertEqual(len(al.ASSETS), 22)
         kinds = [a["kind"] for a in al.ASSETS.values()]
-        self.assertEqual((kinds.count(al.ICON), kinds.count(al.OVERLAY), kinds.count(al.SCREEN)), (14, 4, 2))
+        self.assertEqual((kinds.count(al.ICON), kinds.count(al.OVERLAY), kinds.count(al.SCREEN)), (16, 4, 2))
         for name in ("coins", "petals", "arrows", "slash"):
             self.assertIn(name, particles.EFFECTS)
 
@@ -88,7 +88,7 @@ class AssetLibrary(unittest.TestCase):
         self.assertIsNone(al.parse_count("1618 में दो लोग आए"))
 
     def test_sounds_exist_in_the_synth_kit(self):
-        names = set(audio.EXTRA_SYNTH) | {"whoosh", "hit", "riser"}
+        names = set(audio.EXTRA_SYNTH) | set(audio.HISTORY_SYNTH) | {"whoosh", "hit", "riser"}
         for asset, spec in al.ASSETS.items():
             for name, _, _ in spec["sounds"]:
                 self.assertIn(name, names, f"{asset} uses missing sound {name}")
@@ -149,11 +149,14 @@ class EffectsDirector(unittest.TestCase):
     def test_assets_land_on_their_words_once_each(self):
         plan = {"scenes": [{"narration": l, "image_prompt": "court"} for l in self.LINES]}
         scenes = [_scene(l, 4.0) for l in self.LINES]
+        fast = effects.plan(plan, scenes, {"atmosphere": ["motes"]}, cfg={"shots": {"pace": "fast"}}, hook_end=3.0)
+        self.assertLessEqual(len([i for i in fast["items"] if i["type"] == "asset"]), 5)
+        # v5.2 default calm pace: pictures hold longer, so up to two more icons fill the time
         res = effects.plan(plan, scenes, {"atmosphere": ["motes"]}, hook_end=3.0)
         assets = [i for i in res["items"] if i["type"] == "asset"]
         names = [i["asset"] for i in assets]
         self.assertGreaterEqual(len(assets), 3)
-        self.assertLessEqual(len(assets), 5)
+        self.assertLessEqual(len(assets), 7)
         self.assertEqual(len(names), len(set(names)))
         self.assertIn("counter", names)
         for it in assets:
@@ -180,12 +183,17 @@ class LiveEdit(unittest.TestCase):
         self.assertEqual(shot_director.shot_count(3.0, live), 2)
         self.assertEqual(shot_director.shot_count(5.0, live), 3)
         self.assertEqual(shot_director.shot_count(6.5, live), 4)
-        # v5.0 default "fast": a new framing about every 2 seconds
-        self.assertEqual(shot_director.shot_count(1.8), 1)
-        self.assertEqual(shot_director.shot_count(3.0), 2)
-        self.assertEqual(shot_director.shot_count(5.0), 3)
-        self.assertEqual(shot_director.shot_count(6.5), 4)
-        self.assertEqual(shot_director.shot_count(9.0), 6)
+        # v5.0 "fast": a new framing about every 2 seconds
+        fast = {"shots": {"pace": "fast"}}
+        self.assertEqual(shot_director.shot_count(1.8, fast), 1)
+        self.assertEqual(shot_director.shot_count(3.0, fast), 2)
+        self.assertEqual(shot_director.shot_count(5.0, fast), 3)
+        self.assertEqual(shot_director.shot_count(6.5, fast), 4)
+        self.assertEqual(shot_director.shot_count(9.0, fast), 6)
+        # v5.2 default "calm": a picture holds about 3-6 seconds
+        self.assertEqual(shot_director.shot_count(3.0), 1)
+        self.assertEqual(shot_director.shot_count(5.6), 2)
+        self.assertEqual(shot_director.shot_count(9.0), 3)
         self.assertEqual(shot_director.shot_count(5.0, {"shots": {"pace": "classic"}}), 2)
 
     def test_sharpness_guard_skips_blurry_close_ups(self):
@@ -213,7 +221,7 @@ class LiveEdit(unittest.TestCase):
         intel = {"subject": {"label": "king", "box": [0.3, 0.1, 0.7, 0.5]}, "faces": [[0.42, 0.12, 0.58, 0.24]],
                  "focus": [{"label": "sword", "box": [0.6, 0.4, 0.8, 0.7]}]}
         words = _scene("एक दो तीन चार पाँच छह सात आठ नौ दस ग्यारह बारह", 6.5)["audio"]["words"]
-        shots = shot_director.plan_shots(6.5, words, intel, "zoom_in")
+        shots = shot_director.plan_shots(6.5, words, intel, "zoom_in", cfg={"shots": {"pace": "fast"}})
         self.assertGreaterEqual(len(shots), 3)
         moves = [s["motion"] for s in shots]
         for m0, m1 in zip(moves, moves[1:]):

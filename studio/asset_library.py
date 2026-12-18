@@ -1,4 +1,4 @@
-"""v4.3 Asset library: 20 reusable animated assets, each tied to the words that call for it.
+"""v4.3 Asset library: 22 reusable animated assets (v5.2: + fort, diya), each tied to the words that call for it.
 
 The owner asked for assets that are not made for one video but come back "whenever that thing,
 that script, that word comes". Every asset here is generic: the effects director finds its trigger
@@ -21,6 +21,8 @@ vectors, numpy particles, FFmpeg maths): no stock clips, no music, no licence, n
      quill      a quill writes a line: writing, a book, a chronicle ("लिखा", "किताब")
      bell       a temple bell swings with sound rings ("मंदिर", "आरती")
      stamp      a red stamp: myth or truth ("मिथक", "अफ़वाह", "सच यह है")
+     fort       v5.2: a hill fort rises, its flag waves: a fort, a siege ("किला", "दुर्ग", "घेराबंदी")
+     diya       v5.2: an oil lamp is lit and its flame flickers ("दीया", "दीपक", "ज्योत")
   overlays (transparent particle clip, particles.py)
      coins      gold coins tumble down ("सोने", "खज़ाना")
      petals     petals drift down ("जश्न", "स्वागत", "विजय")
@@ -103,7 +105,12 @@ ASSETS: dict[str, dict] = {
                   "score": 2.3, "secs": 2.6, "sounds": [("heartbeat", 0.1, -8), ("heartbeat", 0.95, -9),
                                                         ("heartbeat", 1.8, -10)]},
 }
-assert len(ASSETS) == 20
+# v5.2: two more history icons, each with period sounds
+ASSETS["fort"] = {"kind": ICON, "re": r"किला|किले|क़िला|क़िले|दुर्ग|गढ़|घेराबंदी|घेरा डाल|क़िलेदार|किलेदार",
+                  "score": 2.4, "secs": 2.8, "sounds": [("drum_low", 0.3, -14), ("cloth_swish", 0.9, -18)]}
+ASSETS["diya"] = {"kind": ICON, "re": r"दीया|दीये|दीपक|दिया जला|दीप जला|ज्योत|ज्योति|मशाल जला|चिराग़|चिराग",
+                  "score": 2.1, "secs": 2.6, "sounds": [("fire_small", 0.2, -20), ("bell_soft", 0.6, -22)]}
+assert len(ASSETS) == 22
 _COMPILED = {k: re.compile(v["re"]) for k, v in ASSETS.items() if v["re"]}
 # words that only look like a trigger ("बिजली बनकर", "दिल में डर नहीं")
 FIGURATIVE = re.compile(r"(डर नहीं|बेखौफ|बेख़ौफ़|निडर|सोने (?:चला|चली|गया|गई|गए|जा)|घंटों|मंदिर जैसा|ताज महल|ताजमहल)")
@@ -166,7 +173,7 @@ def detect(text: str, prompt: str = "") -> list[dict]:
 
 def _label_for(asset: str, text: str, m: re.Match) -> str:
     """Short label copied from the narration (1-3 words around the trigger) or '' for a pure picture."""
-    if asset in ("coins", "petals", "arrows", "slash", "cannon", "heartbeat", "bell", "army"):
+    if asset in ("coins", "petals", "arrows", "slash", "cannon", "heartbeat", "bell", "army", "diya"):
         return ""
     if asset == "stamp":
         w = m.group(0).split()[0]
@@ -508,7 +515,54 @@ def _stamp(cv, a, b, ox, oy, u, label=""):
               rf"\3c&H00F0F0F0&\bord{max(1, round(2 * u))}\shad0{slam}\fad(0,250)", word)
 
 
-_ICONS = {"calendar": _calendar, "hourglass": _hourglass, "scales": _scales, "scroll": _scroll, "seal": _seal,
+def _fort(cv, a, b, ox, oy, u):
+    """v5.2: a hill fort rises out of the ground, then its saffron flag waves."""
+    hill = (f"m {round(-140 * u)} {round(80 * u)} b {round(-90 * u)} {round(20 * u)} {round(-40 * u)} {round(30 * u)} "
+            f"0 {round(28 * u)} b {round(50 * u)} {round(26 * u)} {round(100 * u)} {round(16 * u)} {round(140 * u)} "
+            f"{round(80 * u)}")
+    _ev(cv, 20, a + .1, b, rf"\pos({round(ox)},{round(oy)})\p1\bord0\1c&H00305848&\shad0\fad(150,250)", hill)
+    wall = [(-100, 30), (-100, -40), (-80, -40), (-80, -55), (-62, -55), (-62, -40), (-30, -40), (-30, -78),
+            (-12, -78), (-12, -92), (12, -92), (12, -78), (30, -78), (30, -40), (62, -40), (62, -55), (80, -55),
+            (80, -40), (100, -40), (100, 30)]
+    clip = rf"\clip({round(ox - 150 * u)},{round(oy - 200 * u)},{round(ox + 150 * u)},{round(oy + 30 * u)})"
+    rise = rf"\move({round(ox)},{round(oy + 120 * u)},{round(ox)},{round(oy)},0,420)"
+    _ev(cv, 21, a + .15, b, rf"{rise}{clip}\p1\bord{max(1, round(2 * u))}\3c&H00203848&\1c&H005888B0&"
+        rf"\shad{max(1, round(2 * u))}\fad(80,250)", _poly([(px * u, py * u) for px, py in wall]))
+    gate = (f"m {round(-18 * u)} {round(30 * u)} l {round(-18 * u)} {round(-4 * u)} b {round(-18 * u)} {round(-26 * u)} "
+            f"{round(18 * u)} {round(-26 * u)} {round(18 * u)} {round(-4 * u)} l {round(18 * u)} {round(30 * u)}")
+    _ev(cv, 22, a + .15, b, rf"{rise}{clip}\p1\bord0\1c{INK}\shad0\fad(80,250)", gate)
+    pole = rrect(4 * u, 60 * u, 1)
+    _ev(cv, 22, a + .55, b, rf"\pos({round(ox - 2 * u)},{round(oy - 152 * u)})\p1\bord0\1c{WOOD}\shad0\fad(150,250)", pole)
+    org = rf"\org({round(ox)},{round(oy - 150 * u)})"
+    wave = "".join(rf"\t({k * 450},{k * 450 + 450},\fscy{88 if k % 2 else 104})" for k in range(7))
+    flag = _poly([(2 * u, -150 * u), (52 * u, -138 * u), (2 * u, -124 * u)])
+    _ev(cv, 23, a + .6, b, rf"\pos({round(ox)},{round(oy)}){org}\p1\bord0\1c&H002080F0&\shad0\fscx20"
+        rf"\t(0,260,\fscx100){wave}\fad(80,250)", flag)
+
+
+def _diya(cv, a, b, ox, oy, u):
+    """v5.2: a clay oil lamp; a flame catches and keeps flickering, with a soft glow."""
+    bowl = (f"m {round(-90 * u)} {round(10 * u)} b {round(-70 * u)} {round(70 * u)} {round(70 * u)} {round(70 * u)} "
+            f"{round(90 * u)} {round(10 * u)} l {round(110 * u)} {round(-6 * u)} l {round(60 * u)} {round(10 * u)}")
+    _ev(cv, 21, a + .1, b, rf"\pos({round(ox)},{round(oy + 30 * u)})\p1\bord{max(1, round(2 * u))}\3c&H00184070&"
+        rf"\1c&H002E6AB0&\shad{max(1, round(3 * u))}\fad(150,250)", bowl)
+    _ev(cv, 21, a + .1, b, rf"\pos({round(ox - 40 * u)},{round(oy + 98 * u)})\p1\bord0\1c&H00184070&\shad0"
+        r"\fad(150,250)", rrect(80 * u, 14 * u, 7 * u))
+    fx, fy = ox + 92 * u, oy + 24 * u
+    flame = (f"m 0 0 b {round(-22 * u)} {round(-14 * u)} {round(-14 * u)} {round(-50 * u)} 0 {round(-78 * u)} "
+             f"b {round(14 * u)} {round(-50 * u)} {round(22 * u)} {round(-14 * u)} 0 0")
+    flick = "".join(rf"\t({k * 180},{k * 180 + 180},\fscx{92 if k % 2 else 106}\fscy{108 if k % 3 else 94})"
+                    for k in range(14))
+    org = rf"\org({round(fx)},{round(fy)})"
+    _ev(cv, 20, a + .45, b, rf"\pos({round(fx)},{round(fy - 34 * u)})\p1\bord0\1c{GOLD}\1a&HA0&\shad0"
+        rf"\blur{round(14 * u)}\fscx20\fscy20\t(0,500,\fscx100\fscy100)\fad(200,250)", circle(70 * u))
+    _ev(cv, 22, a + .45, b, rf"\pos({round(fx)},{round(fy)}){org}\p1\bord0\1c&H0030A0FF&\shad0\blur{max(1, round(2 * u))}"
+        rf"\fscx10\fscy10\t(0,260,\fscx100\fscy100){flick}\fad(120,250)", flame)
+    _ev(cv, 23, a + .5, b, rf"\pos({round(fx)},{round(fy - 4 * u)}){org}\p1\bord0\1c&H00C8F0FF&\shad0"
+        rf"\fscx6\fscy6\t(0,260,\fscx50\fscy50){flick}\fad(120,250)", flame)
+
+
+_ICONS = {"fort": _fort, "diya": _diya, "calendar": _calendar, "hourglass": _hourglass, "scales": _scales, "scroll": _scroll, "seal": _seal,
           "crown": _crown, "ship": _ship, "army": _army, "magnifier": _magnifier, "bars": _bars, "quill": _quill,
           "bell": _bell}
 

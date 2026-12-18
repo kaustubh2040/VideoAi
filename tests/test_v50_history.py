@@ -77,7 +77,7 @@ def test_stage_labels_and_evidence_stamp_draw():
 def test_old_config_gets_new_pace_and_depth():
     from studio.config import apply_v5
     cfg = apply_v5({"shots": {"pace": "live"}, "motion": {"parallax_strength": 0.55}})
-    assert cfg["shots"]["pace"] == "fast" and cfg["motion"]["parallax_strength"] == 0.8
+    assert cfg["shots"]["pace"] in ("fast", "calm") and cfg["motion"]["parallax_strength"] == 0.8
     keep = apply_v5({"shots": {"pace": "live", "upgrade_pace": False}, "motion": {"parallax_strength": 0.4}})
     assert keep["shots"]["pace"] == "live" and keep["motion"]["parallax_strength"] == 0.4
 

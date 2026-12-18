@@ -99,12 +99,13 @@ def _cloudflare(cfg, prompt, w, h, seed, ref: Path | None):
     if "flux-2" in model:
         fields = {"prompt": (None, prompt), "width": (None, str(w)), "height": (None, str(h)),
                   "seed": (None, str(seed))}
-        if ref and ref.exists():
-            im = Image.open(ref).convert("RGB")
+        refs = [r for r in (ref if isinstance(ref, (list, tuple)) else [ref]) if r and Path(r).exists()]
+        for n, r in enumerate(refs[:3]):  # v5.2: one reference per person (main character, famous faces)
+            im = Image.open(r).convert("RGB")
             im.thumbnail((500, 500))
             buf = io.BytesIO()
             im.save(buf, "JPEG", quality=92)
-            fields["input_image_0"] = ("ref.jpg", buf.getvalue(), "image/jpeg")
+            fields[f"input_image_{n}"] = (f"ref{n}.jpg", buf.getvalue(), "image/jpeg")
         r = requests.post(url, headers=headers, files=fields, timeout=180)
     else:  # flux-1-schnell and other JSON models (square output)
         r = requests.post(url, headers=headers, json={"prompt": prompt, "steps": 8, "seed": seed}, timeout=180)
@@ -279,7 +280,8 @@ def generate(cfg, prompt: str, out: Path, ref: Path | None = None, seen_hashes=N
         for attempt in range(3):
             try_seed = seed if (seed and attempt == 0) else random.randint(1, 2**31 - 1)
             try:
-                data = fn(cfg, prompt, w, h, try_seed, ref)
+                one_ref = ref[0] if isinstance(ref, (list, tuple)) and ref else (None if isinstance(ref, (list, tuple)) else ref)
+                data = fn(cfg, prompt, w, h, try_seed, ref if name == "cloudflare" else one_ref)
                 if data is None:
                     break
                 Image.open(io.BytesIO(data)).convert("RGB").save(out, "PNG")

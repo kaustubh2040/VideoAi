@@ -34,7 +34,9 @@ import re
 import unicodedata
 from pathlib import Path
 
-TYPES = ("date", "stat", "place", "callout", "quote", "source", "legend", "keyword", "question", "versus")
+RULES_VERSION = "5.2"
+TYPES = ("date", "stat", "place", "callout", "quote", "source", "legend", "keyword", "question", "versus",
+         "intro", "chapter")  # v5.2: a character's name plate the first time they appear; a time jump
 NEUTRAL = {"स्रोत", "स्रोत:", "मान्यता", "लोककथा", "vs", "VS", "बनाम", "?", "!", "source", "legend",
            "सवाल", "तथ्य", "आंकड़ा", "कब?", "कहाँ?", "कौन?", ":", "—", "-", "•"}
 MONTHS = ("जनवरी|फ़रवरी|फरवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|सितम्बर|अक्टूबर|अक्तूबर|नवंबर|नवम्बर|दिसंबर|दिसम्बर|"
@@ -59,6 +61,19 @@ EMPHASIS = ("सबसे", "विशाल", "भयंकर", "खौफन�
 FUNCTION = {"का", "की", "के", "को", "ने", "से", "में", "पर", "और", "या", "भी", "ही", "तो", "है", "हैं", "था", "थी",
             "थे", "हो", "गया", "the", "a", "an", "of", "in", "on", "to", "and", "was", "is", "his", "her", "गई", "गए", "कि", "यह", "वह", "ये", "वे", "एक", "उनका", "उनकी", "उनके", "इस", "उस",
             "न", "नहीं", "लिए", "साथ", "क्या", "जब", "तब", "अब", "हुई", "हुईं", "हुआ", "कर", "करने", "रहा", "रही"}
+
+# v5.2: time jumps ("तीन साल बाद", "उसी रात") get a chapter card, the way documentaries mark them
+_COUNTS = ("एक|दो|तीन|चार|पाँच|पांच|छह|सात|आठ|नौ|दस|ग्यारह|बारह|पंद्रह|बीस|पच्चीस|तीस|चालीस|पचास|सौ|कुछ|कई|"
+           r"दो-तीन|चंद|\d{1,3}")
+CHAPTER_RE = re.compile(rf"(?:^|[\s,])((?:{_COUNTS})\s+(?:साल|सालों|वर्ष|वर्षों|बरस|बरसों|महीने|महीनों|दिन|दिनों|"
+                        rf"हफ़्ते|हफ्ते|हफ़्तों|हफ्तों|घंटे|घंटों|पीढ़ियों|सदियों)\s+(?:बाद|पहले)|अगली सुबह|अगले दिन|"
+                        rf"अगली रात|उसी रात|उसी दिन|उसी शाम|उसी सुबह|उस रात|सालों बाद|बरसों बाद|वर्षों बाद|सदियों बाद|"
+                        rf"years later|months later|days later|that night|the next morning|the next day)(?=[\s,।.!?]|$)",
+                        re.I)
+# v5.2: two sides of a battle named together ("मराठों और मुगलों के बीच युद्ध")
+BATTLE_RE = re.compile(r"([^\s,।.!?]+(?:\s+[^\s,।.!?]+)?)\s+(?:और|बनाम)\s+([^\s,।.!?]+(?:\s+[^\s,।.!?]+)?)\s+"
+                       r"(?:के\s+बीच|की\s+सेनाओं|की\s+सेनाएँ|की\s+सेनाएं|की\s+फ़ौजों|की\s+फौजों|की\s+फ़ौजें|"
+                       r"की\s+फौजें|में\s+(?:युद्ध|जंग|लड़ाई)|का\s+(?:युद्ध|संग्राम)|की\s+(?:जंग|लड़ाई|टक्कर))")
 
 TITLES = set(re.findall(r"[^\s()|?:]+", TITLE_RE.pattern.split("\\s+")[0].replace("((?:", "")))
 
@@ -139,12 +154,33 @@ def rule_beats(scene: dict, index: int, n_scenes: int, *, card_ok: bool) -> list
         return []  # the hook title owns the opening seconds
     out: list[dict] = []
 
-    def add(kind, shown, anchor, sub="", target="none"):
+    def add(kind, shown, anchor, sub="", target="none", **extra):
         shown, sub = _safe(shown, 80), _safe(sub, 40)
         parts = shown.split("|") if kind == "versus" else [shown]
         if shown and all(grounded(x, scene, card_ok=card_ok) for x in parts) and (not sub or grounded(sub, scene, card_ok=card_ok)):
             out.append({"type": kind, "text": shown, "sub": sub, "anchor": anchor, "target": target,
-                        "origin": "rules"})
+                        "origin": "rules", **extra})
+
+    m = CHAPTER_RE.search(text)
+    if m:  # v5.2: "तीन साल बाद" opens a new chapter of the story
+        phrase = m.group(1).strip()
+        add("chapter", phrase, phrase.split()[0])
+    for m in BATTLE_RE.finditer(text):  # v5.2: two named sides of a battle, with crossed swords
+        sides = [x.strip(",।.!?") for x in (m.group(1), m.group(2))]
+        sides = [" ".join(w for w in x.split() if w not in FUNCTION and w not in NOT_NAMES) for x in sides]
+        if all(len(x) > 1 for x in sides) and sides[0] != sides[1]:
+            add("versus", f"{sides[0]} | {sides[1]}", sides[0].split()[0], style="battle")
+            break
+    famous_words: set[str] = set()  # v5.2: a famous name is shown by its name plate, not as a chip
+    try:  # v5.2: a famous person's name plate (the first time they appear is chosen in plan_beats)
+        from . import famous_faces
+        for key, said in famous_faces.spoken(text)[:1]:
+            toks = said.split()
+            famous_words.update(toks)
+            sub = toks[0] if len(toks) > 1 and toks[0] in TITLES else ""
+            add("intro", " ".join(toks[1:]) if sub else said, toks[0], sub=sub, target="subject", person=key)
+    except Exception:
+        pass
 
     for m in QUOTE_RE.finditer(text):
         q = m.group(1).strip(" .!")
@@ -175,6 +211,8 @@ def rule_beats(scene: dict, index: int, n_scenes: int, *, card_ok: bool) -> list
         add("legend", m.group(1), m.group(1).split()[0], sub="मान्यता")
         break
     for m in TITLE_RE.finditer(text):
+        if m.group(1).split()[0] in famous_words:
+            continue  # "शिवाजी महाराज आगे बढ़े": the honorific is part of the name, "आगे बढ़े" is not a name
         toks = m.group(1).split() + text[m.end():].split()[:2]
         name = [toks[0]]
         for t in toks[1:4]:
@@ -298,7 +336,8 @@ def plan_beats(cfg, plan: dict, folder: Path | None = None, *, card_ok: bool = F
         try:
             data = json.loads(cache.read_text(encoding="utf-8"))
             if data.get("narration") == sig and data.get("card_ok") == card_ok \
-                    and data.get("keywords") == bool(ec.get("keyword_popups", False)):
+                    and data.get("keywords") == bool(ec.get("keyword_popups", False)) \
+                    and data.get("rules") == RULES_VERSION:  # v5.2: older plans lack name plates and chapters
                 return data
         except (OSError, ValueError):
             pass
@@ -337,9 +376,39 @@ def plan_beats(cfg, plan: dict, folder: Path | None = None, *, card_ok: bool = F
             cands = [b for b in cands if b.get("type") != "keyword"]
         if cands:
             chosen[str(i)] = cands
+    # v5.2: a person gets a name plate (intro) only the first time they appear; a titled name ("रानी
+    # लक्ष्मीबाई") spoken for the first time becomes one too, later mentions stay small name chips
+    met: set[str] = set()
+    for k in sorted(chosen, key=int):
+        keep = []
+        for b in chosen[k]:
+            if b["type"] in ("intro", "callout"):
+                who = b.get("person") or ""
+                if not who:
+                    try:
+                        from . import famous_faces
+                        who = famous_faces.find(b["text"]) or ""
+                    except Exception:
+                        who = ""
+                who = str(who or " ".join(_tok(b["text"])) or b["text"])
+                if who in met:
+                    if b["type"] == "intro":
+                        continue
+                elif ec.get("intro_cards", True):
+                    met.add(who)
+                    if b["type"] == "callout":
+                        toks = b["text"].split()
+                        if len(toks) >= 2 and toks[0] in TITLES:
+                            b = {**b, "type": "intro", "sub": toks[0], "text": " ".join(toks[1:])}
+                else:
+                    if b["type"] == "intro":
+                        continue
+            keep.append(b)
+        chosen[k] = keep
+    chosen = {k: v for k, v in chosen.items() if v}
     # Budget: spread across the video, strongest kinds first, never scene 1 (hook) unless it is long.
-    rank = {"quote": 0, "date": 1, "stat": 1, "source": 1, "callout": 2, "versus": 2, "place": 3,
-            "legend": 3, "question": 4, "keyword": 6}
+    rank = {"quote": 0, "date": 1, "stat": 1, "source": 1, "chapter": 1.4, "intro": 1.5, "callout": 2,
+            "versus": 2, "place": 3, "legend": 3, "question": 4, "keyword": 6}
     picks = []
     for k, cands in chosen.items():
         # a beat written by the script writer / AI director beats an offline rule in the same scene
@@ -352,12 +421,14 @@ def plan_beats(cfg, plan: dict, folder: Path | None = None, *, card_ok: bool = F
             break
         beats = [best]
         # a long scene may carry a second, different, non-competing beat (e.g. date + place)
-        second = [c for c in cands if c is not best and c["type"] in ("place", "source", "legend", "callout")
+        second = [c for c in cands if c is not best and c["type"] in ("place", "source", "legend", "callout", "intro")
                   and c["type"] != best["type"] and c["text"] != best["text"]]
-        if second and best["type"] in ("date", "stat", "source", "legend"):
+        second.sort(key=lambda c: c["type"] != "intro")  # v5.2: a first name plate beats a name chip
+        if second and best["type"] in ("date", "stat", "source", "legend", "chapter"):
             beats.append(second[0])
         final[str(i)] = beats
-    data = {"narration": sig, "card_ok": card_ok, "keywords": bool(ec.get("keyword_popups", False)), "beats": final, "rejected_ungrounded": rejected,
+    data = {"narration": sig, "card_ok": card_ok, "keywords": bool(ec.get("keyword_popups", False)),
+            "rules": RULES_VERSION, "beats": final, "rejected_ungrounded": rejected,
             "source": sorted({b.get("origin", "") for v in final.values() for b in v})}
     if cache:
         try:
@@ -498,6 +569,65 @@ def render_beat(cv: Canvas, beat: dict, a: float, b: float, *, zone: str, avoid:
               rf"\fad(150,200)", rrect(52 * z, 30 * z, 14 * z) + r"{\p0}")
         cv.text(a + .15, b, x + 104 * z, yy + th / 2, txt, an=4, extra=rf"\fs{round(size * z)}")
         return
+    if kind == "intro":
+        # v5.2: a name plate the first time a person appears: title small in gold, the name large,
+        # an inner gold frame with corner diamonds, letters settling in, a gold rule drawn under it
+        size = 92 if text_width(txt, 92 * z) < W * 0.68 else 74
+        tw = text_width(txt, size * z)
+        sw = text_width(sub, 50 * z) + 12 * len(sub) * z if sub else 0
+        w = min(W - 2 * margin, max(tw, sw) + 170 * z)
+        h = (size * 1.3 + (62 if sub else 0) + 70) * z
+        x, yy = place(w, h)
+        cv.panel(a, b, x, yy, w, h, alpha="&H40&", accent=False, slide=30)
+        ins = 13 * z
+        cv.ev(21, a + .12, b, "XPanel", rf"\an7\pos({round(x + ins)},{round(yy + ins)})\p1\1a&HFF&"
+              rf"\bord{max(1, round(2 * z))}\3c{GOLD}\3a&H30&\shad0\fad(220,220)",
+              rrect(w - 2 * ins, h - 2 * ins, 14 * z) + r"{\p0}")
+        d = 9 * z
+        diamond = f"m 0 {round(-d)} l {round(d)} 0 l 0 {round(d)} l {round(-d)} 0"
+        for cx_, cy_ in ((x + ins, yy + ins), (x + w - ins, yy + ins), (x + ins, yy + h - ins), (x + w - ins, yy + h - ins)):
+            cv.ev(22, a + .2, b, "XPanel", rf"\an7\pos({round(cx_)},{round(cy_)})\p1\bord0\shad0\1c{GOLD}"
+                  rf"\fscx10\fscy10\t(0,260,\fscx100\fscy100)\fad(120,220)", diamond + r"{\p0}")
+        ty = yy + 34 * z
+        if sub:
+            cv.text(a + .18, b, x + w / 2, ty, sub, "XSmall", an=8,
+                    extra=rf"\fs{round(50 * z)}\c{GOLD}\fsp{round(6 * z)}")
+            ty += 62 * z
+        cv.text(a + .26, b, x + w / 2, ty, txt, "XText", an=8,
+                extra=rf"\fs{round(size * z)}\fsp{round(16 * z)}\t(0,520,\fsp0)\blur3\t(0,300,\blur0)")
+        ux0, ux1 = round(x + w / 2 - tw / 2), round(x + w / 2 + tw / 2)
+        uy = round(ty + size * z * 1.22)
+        cv.ev(21, a + .45, b, "XPanel", rf"\an7\pos({ux0},{uy})\p1\bord0\shad0\1c{GOLD}"
+              rf"\clip({ux0},{uy - 4},{ux0},{uy + 12})\t(0,360,\clip({ux0},{uy - 4},{ux1},{uy + 12}))\fad(0,200)",
+              rrect(ux1 - ux0, 5 * z, 2 * z) + r"{\p0}")
+        return
+    if kind == "chapter":
+        # v5.2: a time jump ("तीन साल बाद") reads like a documentary chapter title: a dark band opens
+        # from the centre, the words settle in with wide letter spacing, gold lines grow either side
+        size = 84 if text_width(txt, 84 * z) < W * 0.6 else 68
+        tw = text_width(txt, size * z) + 16 * len(txt) * z * 0.15
+        h = round(150 * z)
+        y = place(W * 0.92, h, True)[1]
+        cx = round(W / 2)
+        cv.ev(18, a, b, "XPanel", rf"\an7\pos(0,{y})\p1\bord0\shad0\1c&H00100804&\1a&H58&"
+              rf"\clip({cx},{y},{cx},{y + h})\t(0,320,\clip(0,{y},{W},{y + h}))\fad(0,260)", rrect(W, h, 1) + r"{\p0}")
+        cv.text(a + .18, b, cx, y + h / 2, txt, "XText", an=5,
+                extra=rf"\fs{round(size * z)}\fsp{round(22 * z)}\t(0,650,\fsp{round(3 * z)})\blur4\t(0,320,\blur0)")
+        gap = tw / 2 + 36 * z
+        L = max(0.0, min(230 * z, W / 2 - gap - 50 * z))
+        if L > 30 * z:
+            ly = round(y + h / 2 - 2 * z)
+            for side in (-1, 1):
+                inner = round(cx + side * gap)
+                outer = round(cx + side * (gap + L))
+                lo, hi = min(inner, outer), max(inner, outer)
+                grow = (rf"\clip({inner},{ly - 6},{inner},{ly + 10})\t(0,420,\clip({lo},{ly - 6},{hi},{ly + 10}))")
+                cv.ev(21, a + .3, b, "XPanel", rf"\an7\pos({lo},{ly})\p1\bord0\shad0\1c{GOLD}{grow}\fad(0,240)",
+                      rrect(hi - lo, 4 * z, 2 * z) + r"{\p0}")
+                d = 8 * z
+                cv.ev(22, a + .7, b, "XPanel", rf"\an7\pos({outer},{ly + round(2 * z)})\p1\bord0\shad0\1c{GOLD}"
+                      rf"\fad(120,240)", f"m 0 {round(-d)} l {round(d)} 0 l 0 {round(d)} l {round(-d)} 0" + r"{\p0}")
+        return
     if kind == "callout_ring" and target_box:
         bx0, by0, bx1, by1 = target_box
         cx, cy = (bx0 + bx1) / 2 * W, (by0 + by1) / 2 * H
@@ -605,6 +735,17 @@ def render_beat(cv: Canvas, beat: dict, a: float, b: float, *, zone: str, avoid:
             x = cx - 70 * z - w if k == 0 else cx + 70 * z
             cv.panel(a + .1 * k, b, round(x), y, w, 124 * z, accent=False, slide=-40 if k else 40)
             cv.text(a + .15 + .1 * k, b, x + 30 * z, y + 16 * z, p, extra=rf"\fs{round(size * z)}")
+        if beat.get("style") == "battle":  # v5.2: two sides of a battle meet under crossed swords
+            from .fx_graphics import _sword
+            sx, sy = round(cx), round(y + 92 * z)
+            for ang in (-38, 38):
+                cv.ev(26, a + .32, b, "XPanel", rf"\an7\pos({sx},{sy})\org({sx},{sy})\frz{ang}\p1"
+                      rf"\bord{max(1, round(2 * z))}\3c{INK}\1c&H00E8E8F0&\shad{max(1, round(2 * z))}"
+                      rf"\fscx170\fscy170\t(0,170,\fscx100\fscy100)\fad(0,220)", _sword(96 * z, 9 * z) + r"{\p0}")
+            cv.ev(25, a + .45, min(b, a + 1.3), "XPanel", rf"\an7\pos({sx},{round(y + 56 * z)})\p1\1a&HFF&"
+                  rf"\bord{max(2, round(4 * z))}\3c{GOLD}\shad0\fscx30\fscy30\t(0,800,\fscx130\fscy130\3a&HFF&)",
+                  circle(60 * z) + r"{\p0}")
+            return
         cv.ev(26, a + .3, b, "XPanel", rf"\an7\pos({round(cx)},{round(y + 56 * z)})\p1\bord0\shad0\1c{GOLD}"
               rf"\fscx40\fscy40\t(0,200,\fscx110\fscy110)\t(200,320,\fscx100\fscy100)\fad(0,200)",
               circle(52 * z) + r"{\p0}")

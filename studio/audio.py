@@ -55,13 +55,43 @@ def synth_library() -> dict:
                   "afade=t=in:d=1.5:curve=exp,afade=t=out:st=1.5:d=0.1"),
     }
     lib.update(EXTRA_SYNTH)
+    lib.update(HISTORY_SYNTH)
     out = {}
     for name, graph in lib.items():
         p = SYNTH / f"{name}.wav"
         if not p.exists() or p.stat().st_size < 200:
             _ff(["-filter_complex", graph, "-ar", "48000", "-ac", "2", p])
+            if name in HISTORY_SYNTH:
+                _level(p, name)
         out[name] = p
     return out
+
+
+# v5.2: the history pack is levelled once when it is made, so a swapped sound sits where the old one did:
+# beds by their average loudness, one-shots by their peak (dB).
+LOOP_MEAN = -25.0
+LOOPS = {"rain_drizzle", "rain_heavy", "rain_roof", "rain_monsoon", "rain_far_thunder", "fire_small", "fire_big",
+         "water_lap", "water_flow", "wind_soft", "crowd_murmur", "birds"}
+PEAKS = {"bell_soft": -18.0, "quill": -12.0, "page_turn": -11.0, "cloth_swish": -8.0, "pin_thud": -6.0,
+         "drum_low": -5.0, "knock": -8.0, "thunder_far": -8.0, "thunder_crack": -6.0}
+
+
+def _level(p: Path, name: str) -> None:
+    try:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(p), "-af", "volumedetect", "-f", "null", "-"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        mean = float(re.search(r"mean_volume: (-?[\d.]+)", r.stderr).group(1))
+        peak = float(re.search(r"max_volume: (-?[\d.]+)", r.stderr).group(1))
+        loop = name in LOOPS
+        gain = (LOOP_MEAN - mean) if loop else (PEAKS.get(name, -6.0) - peak)
+        gain = min(gain, -1.5 - peak)  # never clip
+        if abs(gain) < 0.5:
+            return
+        tmp = p.with_name(p.stem + "_lvl.wav")
+        _ff(["-i", p, "-af", f"volume={gain:.2f}dB", "-ar", "48000", "-ac", "2", tmp])
+        tmp.replace(p)
+    except (OSError, AttributeError, ValueError):
+        pass
 
 
 # v4.1: a small, fully synthetic sound kit for transitions and on-screen effects.
@@ -154,6 +184,147 @@ EXTRA_SYNTH = {
              "afade=t=in:d=0.1,afade=t=out:st=0.4:d=0.5[a];"
              "aevalsrc='0.4*sin(2*PI*(220*t-80*t*t))*exp(-5*t)':d=0.9:s=48000[b];[a][b]amix=inputs=2:normalize=0"),
 }
+
+
+# v5.2 history sound pack: weather, fire, water, horses, swords, crowds, drums, birds, stone and paper.
+# All synthetic (FFmpeg maths on the user's PC): no licence, no Content ID match. Six kinds of rain so two
+# rainy scenes never sound the same, and every living effect on screen has a sound of its own.
+HISTORY_SYNTH = {
+    "rain_drizzle": ("anoisesrc=d=12:c=pink:a=0.32,highpass=f=1200,lowpass=f=8000[n];"
+                     "aevalsrc='0.22*lt(random(0),0.0015)*(random(1)*2-1)':d=12:s=48000,highpass=f=2500[d];"
+                     "[n][d]amix=inputs=2:normalize=0"),
+    "rain_heavy": ("anoisesrc=d=12:c=pink:a=0.8,highpass=f=250,lowpass=f=7000[n];"
+                   "anoisesrc=d=12:c=brown:a=0.5,lowpass=f=500[b];"
+                   "aevalsrc='0.45*lt(random(0),0.008)*(random(1)*2-1)':d=12:s=48000,highpass=f=1500[d];"
+                   "[n][b][d]amix=inputs=3:normalize=0,alimiter=limit=0.9"),
+    "rain_roof": ("anoisesrc=d=12:c=pink:a=0.35,highpass=f=600,lowpass=f=6000[n];"
+                  "aevalsrc='0.9*lt(random(0),0.006)*(random(1)*2-1)':d=12:s=48000,"
+                  "bandpass=f=1400:width_type=o:w=1.5,volume=2.5[d];[n][d]amix=inputs=2:normalize=0,alimiter=limit=0.9"),
+    "rain_monsoon": ("anoisesrc=d=12:c=pink:a=0.7,highpass=f=300,lowpass=f=8000,tremolo=f=0.18:d=0.55[n];"
+                     "anoisesrc=d=12:c=brown:a=0.6,bandpass=f=400:width_type=o:w=2,tremolo=f=0.12:d=0.7[w];"
+                     "[n][w]amix=inputs=2:normalize=0"),
+    "rain_far_thunder": ("anoisesrc=d=12:c=pink:a=0.5,highpass=f=500,lowpass=f=8000[n];"
+                         "anoisesrc=d=12:c=brown:a=1.0,lowpass=f=180,"
+                         "volume='if(between(t,5,10),1.6*exp(-0.8*(t-5))*(1-exp(-6*(t-5))),0)':eval=frame[r];"
+                         "[n][r]amix=inputs=2:normalize=0,alimiter=limit=0.9"),
+    "thunder_far": ("anoisesrc=d=5:c=brown:a=1.0,lowpass=f=200,afade=t=in:d=0.6,"
+                    "afade=t=out:st=1.0:d=4:curve=exp,tremolo=f=4:d=0.4,aecho=0.7:0.6:400|900:0.3|0.2,volume=1.3"),
+    "thunder_crack": ("anoisesrc=d=0.25:c=white:a=1.0,highpass=f=900,afade=t=out:d=0.25:curve=exp[c];"
+                      "anoisesrc=d=3.5:c=brown:a=1.0,lowpass=f=400,afade=t=in:d=0.03,"
+                      "afade=t=out:st=0.3:d=3.2:curve=exp[r];"
+                      "[c][r]amix=inputs=2:normalize=0,aecho=0.6:0.5:180|420:0.4|0.25,alimiter=limit=0.9"),
+    "fire_small": ("anoisesrc=d=10:c=brown:a=0.35,lowpass=f=600,tremolo=f=5:d=0.25[r];"
+                   "aevalsrc='0.3*lt(random(0),0.0012)*(random(1)*2-1)':d=10:s=48000,"
+                   "highpass=f=1200,lowpass=f=5000[c];[r][c]amix=inputs=2:normalize=0"),
+    "fire_big": ("anoisesrc=d=10:c=brown:a=0.9,lowpass=f=900,tremolo=f=2:d=0.35[r];"
+                 "aevalsrc='0.7*lt(random(0),0.004)*(random(1)*2-1)':d=10:s=48000,"
+                 "highpass=f=700,lowpass=f=6000[c];[r][c]amix=inputs=2:normalize=0,alimiter=limit=0.9"),
+    "water_lap": ("anoisesrc=d=10:c=pink:a=0.5,lowpass=f=900,highpass=f=120,tremolo=f=0.7:d=0.8[a];"
+                  "anoisesrc=d=10:c=white:a=0.08,bandpass=f=2500:width_type=o:w=1.5,tremolo=f=1.3:d=0.9[b];"
+                  "[a][b]amix=inputs=2:normalize=0"),
+    "water_flow": ("anoisesrc=d=10:c=pink:a=0.55,bandpass=f=1100:width_type=o:w=2.5,tremolo=f=3.3:d=0.25[a];"
+                   "anoisesrc=d=10:c=brown:a=0.4,lowpass=f=300[b];[a][b]amix=inputs=2:normalize=0"),
+    "wind_soft": "anoisesrc=d=12:c=pink:a=0.35,bandpass=f=700:width_type=o:w=2,tremolo=f=0.15:d=0.6",
+    "horse_gallop": ("aevalsrc='0.9*(sin(2*PI*85*mod(t,0.5))*exp(-40*mod(t,0.5))"
+                     "+0.8*gte(mod(t,0.5),0.1)*sin(2*PI*95*(mod(t,0.5)-0.1))*exp(-40*(mod(t,0.5)-0.1))"
+                     "+0.7*gte(mod(t,0.5),0.19)*sin(2*PI*80*(mod(t,0.5)-0.19))*exp(-40*(mod(t,0.5)-0.19)))'"
+                     ":d=4:s=48000[h];anoisesrc=d=4:c=brown:a=0.3,lowpass=f=600,tremolo=f=6:d=0.9[g];"
+                     "[h][g]amix=inputs=2:normalize=0,lowpass=f=1500,afade=t=in:d=0.6,afade=t=out:st=3.2:d=0.8"),
+    "sword_clash": ("aevalsrc='0.4*(sin(2*PI*1840*t)+0.7*sin(2*PI*2930*t)+0.5*sin(2*PI*4410*t)"
+                    "+0.3*sin(2*PI*6200*t))*exp(-7*t)+0.35*gte(t,0.32)*(sin(2*PI*2100*(t-0.32))"
+                    "+0.6*sin(2*PI*3390*(t-0.32)))*exp(-8*(t-0.32))':d=1.2:s=48000[r];"
+                    "anoisesrc=d=0.08:c=white:a=0.8,highpass=f=2000,afade=t=out:d=0.08[n];"
+                    "[n][r]amix=inputs=2:normalize=0,alimiter=limit=0.9"),
+    "crowd_murmur": ("anoisesrc=d=10:c=pink:a=0.6,bandpass=f=450:width_type=o:w=1.2,tremolo=f=4.3:d=0.6,"
+                     "tremolo=f=6.7:d=0.4[a];anoisesrc=d=10:c=pink:a=0.4,bandpass=f=900:width_type=o:w=1,"
+                     "tremolo=f=5.1:d=0.6[b];[a][b]amix=inputs=2:normalize=0,lowpass=f=2500"),
+    "war_drums": ("aevalsrc='0.9*sin(2*PI*70*mod(t,0.8))*exp(-9*mod(t,0.8))"
+                  "+0.7*gte(mod(t,0.8),0.4)*sin(2*PI*75*(mod(t,0.8)-0.4))*exp(-10*(mod(t,0.8)-0.4))"
+                  "+0.6*gte(mod(t,0.8),0.6)*sin(2*PI*110*(mod(t,0.8)-0.6))*exp(-14*(mod(t,0.8)-0.6))'"
+                  ":d=3.2:s=48000,aecho=0.6:0.4:120:0.3,afade=t=out:st=2.6:d=0.6"),
+    "drum_low": "aevalsrc='0.9*sin(2*PI*(60*t-18*t*t))*exp(-7*t)':d=0.8:s=48000,aecho=0.5:0.4:90:0.25",
+    "birds": ("aevalsrc='0.18*lt(mod(t,1.7),0.09)*sin(2*PI*(3200+18000*mod(t,1.7))*mod(t,1.7))"
+              "+0.14*lt(mod(t+0.6,2.3),0.07)*sin(2*PI*(4100-14000*mod(t+0.6,2.3))*mod(t+0.6,2.3))'"
+              ":d=8:s=48000,highpass=f=1500"),
+    "footsteps_stone": ("aevalsrc='0.9*lt(mod(t,0.55),0.04)*(random(0)*2-1)*exp(-60*mod(t,0.55))':d=3:s=48000,"
+                        "bandpass=f=900:width_type=o:w=2,aecho=0.6:0.5:70|160:0.35|0.2,volume=2.5"),
+    "door_creak": ("aevalsrc='0.35*sin(2*PI*(180+60*sin(2*PI*0.8*t))*t+3*sin(2*PI*31*t))"
+                   "*(0.5+0.5*sin(2*PI*13*t))':d=1.6:s=48000,bandpass=f=900:width_type=o:w=2,"
+                   "afade=t=in:d=0.1,afade=t=out:st=1.2:d=0.4,volume=2"),
+    "page_turn": ("anoisesrc=d=0.6:c=white:a=0.5,bandpass=f=2600:width_type=o:w=2,afade=t=in:d=0.2:curve=qsin,"
+                  "afade=t=out:st=0.25:d=0.35,tremolo=f=9:d=0.5,volume=0.9"),
+    "quill": ("anoisesrc=d=0.8:c=pink:a=0.35,bandpass=f=5200:width_type=o:w=1,tremolo=f=23:d=0.8,"
+              "afade=t=in:d=0.05,afade=t=out:st=0.55:d=0.25"),
+    "pin_thud": ("aevalsrc='0.8*sin(2*PI*(150*t-60*t*t))*exp(-28*t)':d=0.3:s=48000[a];"
+                 "anoisesrc=d=0.05:c=brown:a=0.6,lowpass=f=1200,afade=t=out:d=0.05[b];[a][b]amix=inputs=2:normalize=0"),
+    "cloth_swish": ("anoisesrc=d=0.4:c=pink:a=0.55,bandpass=f=1100:width_type=o:w=2.5,"
+                    "afade=t=in:d=0.2:curve=qsin,afade=t=out:st=0.2:d=0.2,volume=0.9"),
+    "bell_soft": ("aevalsrc='0.25*(sin(2*PI*392*t)+0.5*sin(2*PI*784*t)+0.3*sin(2*PI*1012*t))"
+                  "*(1-exp(-60*t))*exp(-1.8*t)':d=2.4:s=48000,aecho=0.6:0.5:200:0.25"),
+    "knock": "aevalsrc='0.7*sin(2*PI*320*t)*exp(-45*t)+0.4*sin(2*PI*520*t)*exp(-60*t)':d=0.2:s=48000",
+}
+
+# v5.2: in History, sounds that read as meme or phone sounds are swapped for period ones (same timing,
+# so nothing else in the edit changes). None = not used in History at all.
+HISTORY_SWAP = {"pop": "pin_thud", "rewind": "page_turn", "ding": "bell_soft", "buzz": None, "typing": "quill",
+                "punch": "drum_low", "whip": "cloth_swish", "swish": "cloth_swish", "scratch": "quill",
+                "chime": "bell_soft"}
+RAIN = {"rain": ("rain_drizzle", "rain_loop", "rain_roof"), "storm": ("rain_heavy", "rain_monsoon", "rain_far_thunder")}
+_RAIN_WORDS = [(r"छत|छप्पर|खपरैल|roof|tile|hut|झोपड", "rain_roof"), (r"हल्की|बूंदाबांदी|फुहार|drizzle|light rain", "rain_drizzle"),
+               (r"मूसलाधार|तेज़ बारिश|तेज बारिश|भारी बारिश|heavy rain|downpour", "rain_heavy"),
+               (r"मानसून|आंधी|तूफ़ान|तूफान|monsoon|gale", "rain_monsoon")]
+
+
+def history_kit(cfg: dict | None = None) -> dict:
+    """The synth kit for History videos: period sounds in place of meme ones."""
+    lib = dict(synth_library())
+    if str(((cfg or {}).get("audio") or {}).get("sound_kit", "history")) != "history":
+        return lib
+    for old, new in HISTORY_SWAP.items():
+        if new is None:
+            lib.pop(old, None)
+        elif new in lib:
+            lib[old] = lib[new]
+    return lib
+
+
+def rain_variant(kind: str, text: str = "", seed: int = 0) -> str:
+    """One of six rains: the words of the scene first (a roof, a drizzle, a downpour), then the seed."""
+    t = str(text or "").lower()
+    for pat, name in _RAIN_WORDS:
+        if re.search(pat, t) and (kind == "storm") == (name in RAIN["storm"]):
+            return name
+    options = RAIN.get(kind, RAIN["rain"])
+    return options[int(seed) % len(options)]
+
+
+# English words in the planner's "ambience"/"sfx" notes -> a synth sound, used when no sound file or
+# Freesound result is found, so a scene that asked for horses never stays silent.
+_SYNTH_WORDS = [
+    (r"thunder", "thunder_far", True), (r"monsoon|storm", "rain_monsoon", True),
+    (r"drizzle|light rain", "rain_drizzle", True), (r"rain", "rain_loop", True),
+    (r"bonfire|blaze|burning|inferno", "fire_big", True), (r"torch|lamp|diya|candle|lantern", "fire_small", True),
+    (r"fire|flame|crackl", "fire_loop", True),
+    (r"river|stream|waterfall|flowing", "water_flow", True), (r"sea|ocean|lake|wave|shore|water|boat", "water_lap", True),
+    (r"bird|dawn|morning|forest|jungle|garden", "birds", True),
+    (r"crowd|court|darbar|market|bazaar|murmur|people|camp", "crowd_murmur", True),
+    (r"wind|breeze|desert|mountain|night air|storm wind", "wind_loop", True),
+    (r"horse|cavalry|gallop|hoof", "horse_gallop", False), (r"sword|blade|clash|duel", "sword_clash", False),
+    (r"drum|nagara|march|army", "war_drums", False), (r"temple bell|bell|gong", "bell", False),
+    (r"footstep|steps|walking|corridor", "footsteps_stone", False), (r"door|gate|creak", "door_creak", False),
+    (r"page|book|letter|scroll|paper", "page_turn", False), (r"quill|writing|ink|pen", "quill", False),
+    (r"cannon|explosion|blast|gunpowder", "boom", False), (r"arrow|bow", "arrows", False),
+    (r"heart", "heartbeat", False), (r"coin|gold|treasure", "coin", False),
+    (r"chain|armou?r|metal|shackle", "clank", False), (r"seal|stamp|decree", "stamp", False),
+]
+
+
+def synth_for(query: str, kind: str = "sfx") -> str | None:
+    q = str(query or "").lower()
+    for pat, name, loops in _SYNTH_WORDS:
+        if re.search(pat, q) and (loops or kind == "sfx"):
+            return name
+    return None
 
 
 # ---------------------------------------------------------------- found sounds
@@ -309,6 +480,9 @@ def plan_cues(scenes_audio: list[dict], plan_scenes: list[dict], T: float, ac: d
                 cues.append({"path": snd["path"], "start": max(0, t - 0.2), "dur": d + 0.4, "loop": True,
                              "fade": 0.4, "gain_db": ac.get("ambience_db", -24)})
                 credits.append(snd["credit"])
+            elif ac.get("synth_fallback", True) and synth.get(synth_for(amb_q, "ambience") or ""):
+                cues.append({"path": synth[synth_for(amb_q, "ambience")], "start": max(0, t - 0.2), "dur": d + 0.4,
+                             "loop": True, "fade": 0.5, "gain_db": ac.get("ambience_db", -24) - 3})
         sfx_q = (s.get("sfx") or "").strip()
         if sfx_q and ac.get("scene_sfx", True):
             snd = find_sound(sfx_q, "sfx")
@@ -316,6 +490,9 @@ def plan_cues(scenes_audio: list[dict], plan_scenes: list[dict], T: float, ac: d
                 cues.append({"path": snd["path"], "start": t + 0.05, "dur": min(d, 4.0), "fade": 0.3,
                              "gain_db": ac.get("sfx_db", -16)})
                 credits.append(snd["credit"])
+            elif ac.get("synth_fallback", True) and synth.get(synth_for(sfx_q, "sfx") or ""):
+                cues.append({"path": synth[synth_for(sfx_q, "sfx")], "start": t + 0.05, "dur": min(d, 4.0),
+                             "fade": 0.3, "gain_db": ac.get("sfx_db", -16) - 2})
         t += d
     found = sum(1 for c in cues if "sfx_synth" not in str(c["path"]))
     log(f"  sound design: {len(cues)} cues ({found} ambience/SFX files)")

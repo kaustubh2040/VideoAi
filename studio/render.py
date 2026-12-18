@@ -94,7 +94,8 @@ def _part(img, out, seconds, motion, W, H, fps, crf, punch, amount, opening, fx,
                                            punch=punch, opening=opening, mc=mc, seed=seed)
         except Exception as e:
             print(f"  ! living motion failed, using Ken Burns ({str(e)[:160]})")
-    _still_part(img, out, seconds, motion, W, H, fps, crf, punch=punch, amount=amount)
+    _still_part(img, out, seconds, motion, W, H, fps, crf, punch=punch,
+                amount=amount * float(mc.get("move_scale", 0.85)))  # v5.2: gentler moves
     return []
 
 
@@ -124,6 +125,20 @@ def still_clip(img: Path, out: Path, seconds: float, motion: str, W: int, H: int
     return used
 
 
+def _intel_in(intel: dict | None, crop) -> dict | None:
+    """The AI-marked subject and faces, moved into a crop's own coordinates (None when off-screen)."""
+    if not intel:
+        return None
+    from . import shot_director
+    subj = (intel.get("subject") or {}).get("box")
+    out = {"faces": [b for b in (shot_director.map_box(f, crop) for f in intel.get("faces") or []) if b]}
+    if subj:
+        sb = shot_director.map_box(subj, crop)
+        if sb:
+            out["subject"] = {"box": sb, "label": (intel.get("subject") or {}).get("label", "")}
+    return out
+
+
 def multi_shot_clip(shot: dict, out: Path, length: float, W: int, H: int, fps: int, crf: int,
                     mc: dict, index: int) -> list[str]:
     """v3.8: one picture, several camera set-ups (wide -> subject close-up -> detail), cut on words."""
@@ -138,9 +153,11 @@ def multi_shot_clip(shot: dict, out: Path, length: float, W: int, H: int, fps: i
             src = shot_director.crop_image(src, s["crop"], out.with_name(f"{out.stem}_crop{k}.png"))
         part = out.with_name(f"{out.stem}_p{k}.mp4")
         # crops are rendered with ignore_saved_masks: a crop file never has a mask anyway
+        intel = _intel_in(shot.get("intel"), s.get("crop"))  # v5.2: where the character is in this framing
         used += _part(src, part, frames / fps, s.get("motion", "zoom_in"), W, H, fps, crf, 1.0,
                       0.15 if (index == 0 and k == 0) else 0.09, index == 0 and k == 0,
-                      shot.get("fx") or [], {**mc, "ignore_saved_masks": True}, index * 7 + 3 + k) or []
+                      shot.get("fx") or [], {**mc, "ignore_saved_masks": True, "_intel": intel},
+                      index * 7 + 3 + k) or []
         parts.append(part)
     lst = out.with_name(out.stem + "_list.txt")
     lst.write_text("".join(f"file '{p.resolve().as_posix()}'\n" for p in parts), encoding="utf-8")
@@ -506,7 +523,8 @@ def render_clips(folder: Path, scenes: list[dict], rc: dict, workers: int = 3,
             whole = dest.with_name(dest.stem + "_whole.mp4")
             shot["fx_used"] = still_clip(shot["src"], whole, length, shot.get("motion", "zoom_in"),
                                          W, H, fps, crf, split_after=0.0, opening=(i == 0),
-                                         fx=shot.get("fx") or [], mc=mc or {}, seed=i * 7 + 3)
+                                         fx=shot.get("fx") or [], mc={**(mc or {}), "_intel": shot.get("intel")},
+                                         seed=i * 7 + 3)
             try:
                 punch_cuts(whole, dest, shot["shots"], W, H, fps, crf)
                 whole.unlink(missing_ok=True)
@@ -519,7 +537,8 @@ def render_clips(folder: Path, scenes: list[dict], rc: dict, workers: int = 3,
             # Continuous camera: one move per picture when no meaningful close-up exists.
             shot["fx_used"] = still_clip(shot["src"], dest, length, shot.get("motion", "zoom_in"),
                                          W, H, fps, crf, split_after=0.0, opening=(i == 0),
-                                         fx=shot.get("fx") or [], mc=mc or {}, seed=i * 7 + 3)
+                                         fx=shot.get("fx") or [], mc={**(mc or {}), "_intel": shot.get("intel")},
+                                         seed=i * 7 + 3)
         return dest
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:

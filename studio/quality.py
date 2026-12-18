@@ -44,7 +44,8 @@ def ad_safety_check(plan: dict) -> dict:
     return {"check": "ad safety", "ok": True, "blocking": True, "detail": "no gore, profanity or blame found"}
 
 
-def edit_score(scene_meta: list[dict], fx: dict | None = None, styles: list[str] | None = None) -> dict:
+def edit_score(scene_meta: list[dict], fx: dict | None = None, styles: list[str] | None = None,
+               pace: str = "fast") -> dict:
     """v4.3: how lively and well edited the picture is, 0-10 (the old "editor score" rated the script).
 
     Built from what a Shorts editor checks: how often the shot changes, the longest hold, how varied
@@ -70,9 +71,12 @@ def edit_score(scene_meta: list[dict], fx: dict | None = None, styles: list[str]
     moves = fx.get("moves") or []
     cues = fx.get("cues") or []
     covering = [g for g in fx.get("graphics") or [] if g.get("covers_face")]
+    calm = str(pace).lower() == "calm"  # v5.2: a picture holds for its sentence (3-5 s) on purpose
     parts = {
-        "shot length": 3.0 if avg <= 2.6 else 2.2 if avg <= 3.2 else 1.2 if avg <= 4.2 else 0.0,
-        "longest hold": 1.0 if longest <= 4.5 else 0.5 if longest <= 6.0 else 0.0,
+        "shot length": ((3.0 if avg <= 4.6 else 2.2 if avg <= 5.4 else 1.0 if avg <= 6.5 else 0.0) if calm else
+                        (3.0 if avg <= 2.6 else 2.2 if avg <= 3.2 else 1.2 if avg <= 4.2 else 0.0)),
+        "longest hold": ((1.0 if longest <= 7.0 else 0.5 if longest <= 8.5 else 0.0) if calm else
+                         (1.0 if longest <= 4.5 else 0.5 if longest <= 6.0 else 0.0)),
         "camera variety": 1.0 if len(motions) >= 4 else 0.6 if len(motions) >= 3 else 0.2 if motions else 0.0,
         "effects": 2.0 if len(shown) >= 5 else 1.4 if len(shown) >= 3 else 0.6 if shown else 0.0,
         "assets": 1.0 if len(assets) >= 3 else 0.5 if assets else 0.0,
@@ -131,7 +135,11 @@ def check_video(path: Path, plan: dict, cfg: dict, scene_meta: list[dict], *, ed
     dead = _silence_seconds(path)
     add("no dead air", dead < 1.5, f"{dead:.1f}s of pauses longer than 0.45s", blocking=False)
     longest = max((m.get("seconds", 0) for m in scene_meta), default=0)
-    hold = float(cfg.get("shots", {}).get("max_hold", 3.2))  # v5.0: was 6.5; the best Shorts change every 1-2 s
+    pace = str(cfg.get("shots", {}).get("pace", "calm")).lower()
+    # v5.0: 3.2 s for the fast pace; v5.2 calm pace: a picture holds for its sentence, so 6.5 s
+    hold = float(cfg.get("shots", {}).get("max_hold", 6.5 if pace == "calm" else 3.2))
+    if pace == "calm":
+        hold = max(hold, 6.5)
     add("visual pace", longest <= hold, f"longest single framing on screen {longest:.1f}s (aim {hold:g}s)",
         blocking=False)
     words = sum(len(s.get("narration", "").split()) for s in plan.get("scenes", []))
@@ -151,7 +159,7 @@ def check_video(path: Path, plan: dict, cfg: dict, scene_meta: list[dict], *, ed
     # v4.3: this number rates the SCRIPT (the AI editor's review), so it is named that way now
     add("script score", float(review.get("score", 0) or 0) >= qc.get("min_plan_score", 7.5),
         f"{review.get('score')}/10", blocking=False)
-    es = edit_score(scene_meta, (edit or {}).get("fx"), (edit or {}).get("styles"))
+    es = edit_score(scene_meta, (edit or {}).get("fx"), (edit or {}).get("styles"), pace=pace)
     add("edit score", es["score"] >= qc.get("min_edit_score", 7.0), es["detail"], blocking=False)
     add("accuracy risk", review.get("accuracy_risk") != "high", str(review.get("accuracy_risk")))
     # v4.4 viral structure (warnings: they explain a weak result, they never block a video)

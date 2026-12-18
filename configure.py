@@ -56,21 +56,27 @@ PRESETS = {
 
 UPGRADE = {  # section: {key: (toml value, force)}; force=True overwrites the old default with --upgrade
     "quality": {"target_seconds": ("40", False), "max_seconds": ("50", True), "fact_check_rounds": ("3", False)},
-    "images": {"scenes": ("10", True), "era_look": ("true", False)},
+    "images": {"scenes": ("10", True), "era_look": ("true", False), "famous_faces": ("true", False)},
     "render": {"synth_music": ("true", False), "max_mbps": ("16", False)},
     "script": {"target_seconds": ("55", False), "min_seconds": ("45", False), "max_seconds": ("62", False),
                "scenes": ("16", False), "smooth": ("true", False),
-               "detail_lock": ("true", False)},
+               "detail_lock": ("true", False), "simple_story": ("true", False)},
     "shots": {"enabled": ("true", False), "split_seconds": ("3.0", False), "three_shot_seconds": ("5.4", False),
-              "max_zoom": ("1.9", False), "max_hold": ("3.2", False)},
+              "max_zoom": ("1.9", False), "max_hold": ("6.5", False), "pace": ('"calm"', False)},
     "effects": {"map_stage": ("true", False), "map_look": ('"auto"', False), "evidence_card": ("true", False),
                 "hook_drone": ("true", False), "era_grade": ("true", False),
-                "icons_avoid_people": ("true", False)},
-    "motion": {"alive": ("true", False), "blink": ("true", False)},
+                "icons_avoid_people": ("true", False), "calm_extra_graphics": ("1", False),
+                "calm_extra_assets": ("2", False), "calm_punches": ("2", False), "living_sounds": ("true", False),
+                "card_sounds": ("true", False), "battle_maps": ("true", False), "sky_dial": ("true", False),
+                "old_era_sky_dial": ("true", False)},
+    "motion": {"alive": ("true", False), "blink": ("true", False), "move_scale": ("0.85", False),
+               "layered": ("true", False), "fallback_parallax": ("0.6", False)},
+    "audio": {"sound_kit": ('"history"', False), "synth_fallback": ("true", False)},
     "intel": {"ai_vision": ("true", False)},
     "explainer": {"enabled": ("true", False), "max_beats": ("8", False), "ai_director": ("true", False),
                   "question_header": ("true", False), "fact_bar": ("true", False),
-                  "question_header_seconds": ("0", False), "keyword_popups": ("false", False)},
+                  "question_header_seconds": ("0", False), "keyword_popups": ("false", False),
+                  "intro_cards": ("true", False)},
     "auto": {"ai_motion_masks": ("true", False), "local_motion_masks": ("true", False),
              "auto_fix_length": ("true", False), "daily_uses_auto": ("true", False)},
     "trends": {"enabled": ("true", False), "geo": ('"IN"', False), "trend_videos_per_day": ("1", False),
@@ -79,20 +85,33 @@ UPGRADE = {  # section: {key: (toml value, force)}; force=True overwrites the ol
 
 
 # v5.1: values that only change when the file still holds the old default (a value you chose stays)
-BUMPS = {("script", "scenes"): ("12", "16")}
+BUMPS = {("script", "scenes"): ("12", "16"),
+         # v5.2: calmer pictures. Only the untouched v5.0/v5.1 line moves (its old comment is the marker); the
+         # comment is replaced too, so a "fast" you set yourself later is never changed back.
+         ("shots", "pace"): ('"fast"', '"calm"', "v5.0: a new framing",
+                             '# v5.2: each picture holds about 3-6 s with slower moves; "fast" = v5.0 (a new framing '
+                             'every 2 s), "live" = v4.3, "classic" = v4.2'),
+         ("shots", "max_hold"): ("3.2", "6.5", "v5.0: the quality report",
+                                 '# the quality report warns when one framing stays longer than this (3.2 for "fast")')}
 
 
 def bump_defaults(lines) -> list[str]:
     changed = []
-    for (sec, key), (old, new) in BUMPS.items():
+    for (sec, key), spec in BUMPS.items():
+        old, new = spec[0], spec[1]
+        marker, comment = (spec[2], spec[3]) if len(spec) > 3 else ("", "")
         start, end = section_span(lines, sec)
         if start is None:
             continue
         for i in range(start + 1, end):
             m = re.match(rf"^(\s*{re.escape(key)}\s*=\s*)([^#]*?)(\s*(#.*)?)$", lines[i])
             if m:
-                if m.group(2).strip() == old:
-                    lines[i] = f"{key} = {new}{m.group(3) or ''}"
+                if m.group(2).strip() == old and (not marker or marker in (m.group(4) or "")):
+                    tail = m.group(3) or ""
+                    if marker:
+                        gap = len(tail) - len(tail.lstrip())
+                        tail = " " * max(1, gap) + comment
+                    lines[i] = f"{key} = {new}{tail}"
                     changed.append(f"[{sec}] {key} = {new}")
                 break
     return changed
